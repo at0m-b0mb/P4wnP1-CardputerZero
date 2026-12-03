@@ -163,3 +163,13 @@
 /* fbdev draw buffers are allocated by LVGL; keep alignment compatible with lv_malloc. */
 #define LV_DRAW_BUF_ALIGN                  4
 #define LV_DRAW_BUF_STRIDE_ALIGN           4
+
+/*====================
+   EXTRAS
+ *====================*/
+
+/* QR code widget. Draws a WPA Wi-Fi join code on the Hotspot page so an
+ * operator joins the device's AP with a phone scan rather than by typing
+ * a 20-character PSK on a 320x170 screen. LVGL 9.x ships its own
+ * libqrcodegen under this flag, so no external dependency is added. */
+#define LV_USE_QRCODE                      1

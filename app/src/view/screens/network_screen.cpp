@@ -1,0 +1,475 @@
+/*
+ * SPDX-FileCopyrightText: 2026 at0m-b0mb
+ *
+ * SPDX-License-Identifier: GPL-3.0-only
+ */
+
+#include "network_screen.h"
+
+#include "asset_manager.h"
+#include "bindings.h"
+#include "rpc_client.h"
+#include "theme.h"
+#include "token_source.h"
+#include "ui_const.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+namespace screen {
+namespace {
+
+std::string api_base() {
+    if (const char* v = std::getenv("P4WNP1_API")) {
+        return v;
+    }
+    return "http://127.0.0.1:8000";
+}
+
+std::string token_path() {
+    return service::default_token_path();
+}
+
+// The Network page kept in anonymous-namespace globals rather than screen
+// members so the arm/confirm functions app.cpp calls can reach it without
+// reaching across a class pointer. Same pattern as every other sub-page.
+service::RpcClient::WifiInfo g_info;
+std::vector<std::string> g_templates;
+bool g_listed_ok = false;      // did the shelf answer, as opposed to being empty
+std::string g_message;
+
+constexpr int kRowPitch = 14;
+
+// http://172.24.0.1:8000 is where the engine serves its web UI when the AP
+// is up (defaults.go:82-89 in upstream). Printed below the join info so the
+// operator knows where to go once their phone has joined.
+constexpr const char* kWebConsoleUrl = "http://172.24.0.1:8000";
+
+// WPA format Android and iOS both scan natively.
+//
+//   WIFI:T:WPA;S:<ssid>;P:<psk>;;
+//
+// SSIDs and PSKs can contain chars (\, ;, ,, :, ") that must be escaped per
+// the ZXing spec that defined this format. Nothing fancy: a single-pass
+// backslash escape.
+std::string wpa_qr_payload(const std::string& ssid, const std::string& psk) {
+    auto escape = [](const std::string& in) {
+        std::string out;
+        out.reserve(in.size() + 4);
+        for (char c : in) {
+            if (c == '\\' || c == ';' || c == ',' || c == ':' || c == '"') {
+                out.push_back('\\');
+            }
+            out.push_back(c);
+        }
+        return out;
+    };
+    return "WIFI:T:WPA;S:" + escape(ssid) + ";P:" + escape(psk) + ";;";
+}
+
+void refresh(service::RpcClient& client) {
+    g_info = client.fetch_wifi_info();
+    const service::Listing shelf = client.list_wifi_templates();
+    g_listed_ok = shelf.ok;
+    g_templates = shelf.items;
+}
+
+const std::string& selected_name(viewmodel::BaseViewModel& view_model) {
+    static const std::string none;
+    const int32_t cursor = view_model.gadget_cursor();
+    if (cursor < 0 || cursor >= static_cast<int32_t>(g_templates.size())) {
+        return none;
+    }
+    return g_templates[static_cast<std::size_t>(cursor)];
+}
+
+} // namespace
+
+int wifi_template_count() {
+    return static_cast<int>(g_templates.size());
+}
+
+bool network_ap_active() {
+    return g_info.ap_active;
+}
+
+void arm_network_apply(viewmodel::BaseViewModel& view_model) {
+    // While AP is up, Enter means "go back to the startup loadout" (which
+    // typically restores STA mode) -- the operator is done sharing the
+    // hotspot. The confirm band spells that out.
+    if (g_info.ap_active || !g_templates.empty()) {
+        if (view_model.deploy_state() == 0) {
+            view_model.set_deploy_state(1);
+        }
+    }
+}
+
+void confirm_network_apply(viewmodel::BaseViewModel& view_model) {
+    service::RpcClient client(api_base(), token_path());
+    client.set_timeout_ms(6000);  // deploying a Wi-Fi config tears down the radio
+
+    service::ActionOutcome out;
+    std::string what;
+
+    if (g_info.ap_active) {
+        // Disarm: the engine has no "stop AP" RPC; the operator's expected
+        // return state is whatever "startup" prescribes.
+        out = client.deploy_loadout("startup");
+        what = "startup";
+    }
+    else {
+        const std::string name = selected_name(view_model);
+        if (name.empty()) {
+            g_message = "nothing selected";
+            view_model.set_deploy_state(4);
+            return;
+        }
+        out = client.deploy_wifi_template(name);
+        what = name;
+    }
+
+    if (out.ok) {
+        // Re-read, don't assume. The engine's `mode` is the authority on
+        // what the radio is now, and the user is about to see it.
+        refresh(client);
+        g_message = g_info.ap_active
+                        ? "AP is up. SSID + QR on screen; join to see the web console."
+                        : "Applied " + what + ".";
+        view_model.set_deploy_state(3);
+    }
+    else {
+        g_message = out.error;
+        view_model.set_deploy_state(4);
+    }
+}
+
+NetworkScreen::NetworkScreen(viewmodel::BaseViewModel& view_model, app::AssetManager& assets)
+    : BaseScreen(view_model, assets) {
+    init();
+}
+
+NetworkScreen::~NetworkScreen() {
+    if (poll_timer_) {
+        lv_timer_delete(poll_timer_);
+        poll_timer_ = nullptr;
+    }
+}
+
+void NetworkScreen::state_changed(lv_observer_t* observer, lv_subject_t*) {
+    auto* self = static_cast<NetworkScreen*>(lv_observer_get_user_data(observer));
+    if (self) {
+        self->render();
+    }
+}
+
+void NetworkScreen::poll_timer_cb(lv_timer_t* timer) {
+    auto* self = static_cast<NetworkScreen*>(lv_timer_get_user_data(timer));
+    if (self) {
+        self->poll();
+    }
+}
+
+void NetworkScreen::poll() {
+    // Re-read only while nothing is armed or showing a result: polling in the
+    // middle of a confirm would race with the operator's answer, and polling
+    // while "Applied X" is on screen would wipe the success message after a
+    // second.
+    if (view_model().deploy_state() != 0) {
+        return;
+    }
+    service::RpcClient client(api_base(), token_path());
+    client.set_timeout_ms(1200);
+    refresh(client);
+    render();
+}
+
+void NetworkScreen::build_content(lv_obj_t* content) {
+    content_ = content;
+
+    service::RpcClient client(api_base(), token_path());
+    client.set_timeout_ms(1500);
+    refresh(client);
+
+    lv_subject_add_observer_obj(view_model().gadget_cursor_subject(), state_changed, content, this);
+    lv_subject_add_observer_obj(view_model().deploy_state_subject(), state_changed, content, this);
+
+    // 3 seconds is slower than the Status screen (5s) because this one
+    // listens for the operator pressing Enter to change state, and the
+    // feedback loop should feel immediate.
+    poll_timer_ = lv_timer_create(poll_timer_cb, 3000, this);
+
+    render();
+}
+
+void NetworkScreen::render() {
+    using namespace view;
+
+    if (!content_ || !lv_obj_is_valid(content_)) {
+        return;
+    }
+    lv_obj_clean(content_);
+
+    const bool dark = lv_subject_get_int(view_model().dark_mode_subject()) != 0;
+    const ThemePalette p = palette(dark);
+    const int32_t state = view_model().deploy_state();
+
+    auto* f_label = assets().load_standard_font(metric::kTextLabel, app::StandardFontWeight::Regular);
+    auto* f_value = assets().load_standard_font(metric::kTextValue, app::StandardFontWeight::Bold);
+    auto* f_note  = assets().load_standard_font(metric::kTextNote, app::StandardFontWeight::Regular);
+    const auto face = [](lv_font_t* f) -> const lv_font_t* {
+        return f ? f : &lv_font_montserrat_12;
+    };
+
+    // --- nothing answered -------------------------------------------------
+    if (!g_info.ok) {
+        auto* none = lv_label_create(content_);
+        lv_label_set_text(none, "No service");
+        lv_obj_set_style_text_font(none, face(f_value), 0);
+        lv_obj_set_style_text_color(none, p.error, 0);
+        lv_obj_align(none, LV_ALIGN_TOP_LEFT, metric::kGutter, 6);
+
+        auto* why = lv_label_create(content_);
+        lv_label_set_text(why,
+                          "The P4wnP1 service did not answer, so what the radio is doing is unknown.");
+        lv_obj_set_style_text_font(why, face(f_note), 0);
+        lv_obj_set_style_text_color(why, p.text_disabled, 0);
+        lv_obj_set_width(why, kScreenWidth - (metric::kGutter * 2));
+        lv_label_set_long_mode(why, LV_LABEL_LONG_WRAP);
+        lv_obj_align(why, LV_ALIGN_TOP_LEFT, metric::kGutter, 25);
+        goto draw_band;
+    }
+
+    if (g_info.ap_active && !g_info.ap_ssid.empty() && !g_info.ap_psk.empty()) {
+        // ----- AP mode: QR + creds + URL ---------------------------------
+        //
+        // The whole point of the AP mode is that a phone joins and opens the
+        // web console. The QR carries the Wi-Fi join (WPA format, native
+        // scanner support on both platforms); the text next to it is the
+        // creds and the URL to visit once joined.
+        const std::string payload = wpa_qr_payload(g_info.ap_ssid, g_info.ap_psk);
+        constexpr int kQrSize = 110;
+#if LV_USE_QRCODE
+        auto* qr = lv_qrcode_create(content_);
+        lv_qrcode_set_size(qr, kQrSize);
+        lv_qrcode_set_dark_color(qr, lv_color_black());
+        lv_qrcode_set_light_color(qr, lv_color_white());
+        lv_qrcode_update(qr, payload.c_str(), static_cast<uint32_t>(payload.size()));
+        // White padding around the dark modules so phone scanners find the
+        // quiet zone even on dark theme. The widget itself does not add it.
+        lv_obj_set_style_bg_color(qr, lv_color_white(), 0);
+        lv_obj_set_style_bg_opa(qr, LV_OPA_COVER, 0);
+        lv_obj_set_style_pad_all(qr, 4, 0);
+        lv_obj_align(qr, LV_ALIGN_TOP_LEFT, metric::kGutter, 4);
+#else
+        // LVGL built without the QR widget. Fall back to the URL as text so
+        // the join info is still usable.
+        auto* fallback = lv_label_create(content_);
+        lv_label_set_text(fallback, "(QR disabled in this build)");
+        lv_obj_set_style_text_font(fallback, face(f_note), 0);
+        lv_obj_set_style_text_color(fallback, p.text_disabled, 0);
+        lv_obj_align(fallback, LV_ALIGN_TOP_LEFT, metric::kGutter, 20);
+#endif
+
+        // Right-side text column -------------------------------------------
+        const int x_text = metric::kGutter + kQrSize + 12;
+        int y = 4;
+
+        {
+            auto* mode = lv_label_create(content_);
+            lv_label_set_text(mode, "AP is UP");
+            lv_obj_set_style_text_font(mode, face(f_value), 0);
+            lv_obj_set_style_text_color(mode, p.success, 0);
+            lv_obj_align(mode, LV_ALIGN_TOP_LEFT, x_text, y);
+            y += 16;
+        }
+
+        const auto creds_row = [&](const char* k, const std::string& v) {
+            auto* key = lv_label_create(content_);
+            lv_label_set_text(key, k);
+            lv_obj_set_style_text_font(key, face(f_note), 0);
+            lv_obj_set_style_text_color(key, p.text_secondary, 0);
+            lv_obj_align(key, LV_ALIGN_TOP_LEFT, x_text, y);
+
+            auto* val = lv_label_create(content_);
+            lv_label_set_text(val, v.c_str());
+            lv_obj_set_style_text_font(val, face(f_value), 0);
+            lv_obj_set_style_text_color(val, p.text, 0);
+            lv_obj_set_width(val, kScreenWidth - x_text - metric::kGutter);
+            lv_label_set_long_mode(val, LV_LABEL_LONG_DOT);
+            lv_obj_align(val, LV_ALIGN_TOP_LEFT, x_text, y + 11);
+            y += 26;
+        };
+
+        creds_row("SSID",  g_info.ap_ssid);
+        creds_row("Pass",  g_info.ap_psk);
+        creds_row("Open",  kWebConsoleUrl);
+
+        // Warning: anyone looking at the screen sees the password. Small
+        // print, dim, because the operator who turned the AP on chose this.
+        auto* note = lv_label_create(content_);
+        lv_label_set_text(note, "anyone looking at this screen sees the password");
+        lv_obj_set_style_text_font(note, face(f_note), 0);
+        lv_obj_set_style_text_color(note, p.text_disabled, 0);
+        lv_obj_set_width(note, kScreenWidth - (metric::kGutter * 2));
+        lv_label_set_long_mode(note, LV_LABEL_LONG_DOT);
+        lv_obj_align(note, LV_ALIGN_BOTTOM_LEFT, metric::kGutter,
+                     state == 0 ? -2 : -36);
+
+        goto draw_band;
+    }
+
+    // ----- STA / disconnected / unknown: current state + template shelf --
+    {
+        char head[64];
+        std::snprintf(head, sizeof(head), "Mode: %s",
+                      g_info.current_mode.empty() ? "unknown" : g_info.current_mode.c_str());
+        auto* mode = lv_label_create(content_);
+        lv_label_set_text(mode, head);
+        lv_obj_set_style_text_font(mode, face(f_label), 0);
+        lv_obj_set_style_text_color(mode, p.text_secondary, 0);
+        lv_obj_align(mode, LV_ALIGN_TOP_LEFT, metric::kGutter, 3);
+
+        if (!g_info.current_ssid.empty()) {
+            char s[64];
+            std::snprintf(s, sizeof(s), "on %s", g_info.current_ssid.c_str());
+            auto* ssid = lv_label_create(content_);
+            lv_label_set_text(ssid, s);
+            lv_obj_set_style_text_font(ssid, face(f_note), 0);
+            lv_obj_set_style_text_color(ssid, p.brass, 0);
+            lv_obj_align(ssid, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 4);
+        }
+    }
+
+    {
+        auto* rule = lv_obj_create(content_);
+        lv_obj_remove_style_all(rule);
+        lv_obj_set_size(rule, kScreenWidth - (metric::kGutter * 2), metric::kHairline);
+        lv_obj_set_style_bg_color(rule, p.border, 0);
+        lv_obj_set_style_bg_opa(rule, LV_OPA_COVER, 0);
+        lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, 17);
+    }
+
+    if (g_templates.empty()) {
+        auto* none = lv_label_create(content_);
+        lv_label_set_text(none, g_listed_ok ? "No Wi-Fi configs stored" : "shelf did not answer");
+        lv_obj_set_style_text_font(none, face(f_value), 0);
+        lv_obj_set_style_text_color(none, g_listed_ok ? p.text_secondary : p.error, 0);
+        lv_obj_align(none, LV_ALIGN_TOP_LEFT, metric::kGutter, 24);
+
+        auto* why = lv_label_create(content_);
+        lv_label_set_text(why,
+                          g_listed_ok
+                              ? "Save a Wi-Fi config from the web UI, then it appears here."
+                              : "The service did not answer, so what is stored is unknown.");
+        lv_obj_set_style_text_font(why, face(f_note), 0);
+        lv_obj_set_style_text_color(why, p.text_disabled, 0);
+        lv_obj_set_width(why, kScreenWidth - (metric::kGutter * 2));
+        lv_label_set_long_mode(why, LV_LABEL_LONG_WRAP);
+        lv_obj_align(why, LV_ALIGN_TOP_LEFT, metric::kGutter, 42);
+    }
+    else {
+        const int32_t cursor = view_model().gadget_cursor();
+        const int count = static_cast<int>(g_templates.size());
+        int first = 0;
+        if (count > kNetworkRowsVisible) {
+            first = cursor - (kNetworkRowsVisible / 2);
+            if (first < 0) {
+                first = 0;
+            }
+            if (first > count - kNetworkRowsVisible) {
+                first = count - kNetworkRowsVisible;
+            }
+        }
+        for (int row = 0; row < kNetworkRowsVisible && first + row < count; ++row) {
+            const int index = first + row;
+            const bool here = index == cursor;
+            const int y = 22 + row * kRowPitch;
+
+            if (here) {
+                auto* hl = lv_obj_create(content_);
+                lv_obj_remove_style_all(hl);
+                lv_obj_set_size(hl, kScreenWidth - (metric::kGutter * 2) + 6, kRowPitch - 1);
+                lv_obj_set_style_radius(hl, 2, 0);
+                lv_obj_set_style_bg_color(hl, p.button, 0);
+                lv_obj_set_style_bg_opa(hl, LV_OPA_COVER, 0);
+                lv_obj_align(hl, LV_ALIGN_TOP_LEFT, metric::kGutter - 3, y - 1);
+            }
+
+            auto* label = lv_label_create(content_);
+            lv_label_set_text(label, g_templates[static_cast<std::size_t>(index)].c_str());
+            lv_obj_set_style_text_font(label, here ? face(f_value) : face(f_label), 0);
+            lv_obj_set_style_text_color(label, here ? p.text : p.text_secondary, 0);
+            lv_obj_set_width(label, kScreenWidth - (metric::kGutter * 2));
+            lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+            lv_obj_align(label, LV_ALIGN_TOP_LEFT, metric::kGutter, y);
+        }
+    }
+
+draw_band:
+    if (state == 0) {
+        return;
+    }
+
+    const char* message = nullptr;
+    const char* keys = "Y yes    N cancel";
+    lv_color_t tone = p.text_disabled;
+    std::string prompt;
+
+    switch (state) {
+        case 1: {
+            if (g_info.ap_active) {
+                prompt = "Turn AP off and go back to the startup Wi-Fi?";
+                tone = p.brass;
+            }
+            else {
+                const std::string& name = selected_name(view_model());
+                prompt = "Apply " + (name.empty() ? "selected" : name) +
+                         "? The radio will reconnect.";
+                tone = p.brass;
+            }
+            message = prompt.c_str();
+            break;
+        }
+        case 2: message = "Working..."; tone = p.text_secondary; break;
+        case 3: message = g_message.c_str(); tone = p.success; break;
+        case 4:
+        default:
+            message = g_message.empty() ? "It would not do that." : g_message.c_str();
+            tone = p.error;
+            break;
+    }
+
+    constexpr int kBandHeight = 34;
+    auto* band = lv_obj_create(content_);
+    lv_obj_remove_style_all(band);
+    lv_obj_set_size(band, kScreenWidth, kBandHeight);
+    lv_obj_set_style_bg_color(band, p.surface, 0);
+    lv_obj_set_style_bg_opa(band, LV_OPA_COVER, 0);
+    lv_obj_set_style_border_color(band, p.border, 0);
+    lv_obj_set_style_border_width(band, metric::kHairline, 0);
+    lv_obj_set_style_border_side(band, LV_BORDER_SIDE_TOP, 0);
+    lv_obj_set_style_pad_all(band, 0, 0);
+    lv_obj_clear_flag(band, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_align(band, LV_ALIGN_BOTTOM_MID, 0, 0);
+
+    auto* text = lv_label_create(band);
+    lv_label_set_text(text, message);
+    lv_obj_set_style_text_font(text, face(f_note), 0);
+    lv_obj_set_style_text_color(text, tone, 0);
+    lv_obj_set_width(text, kScreenWidth - (metric::kGutter * 2));
+    lv_label_set_long_mode(text, LV_LABEL_LONG_DOT);
+    lv_obj_set_height(text, metric::kTextNote + 2);
+    lv_obj_align(text, LV_ALIGN_TOP_LEFT, metric::kGutter, 5);
+
+    if (state == 1) {
+        auto* k = lv_label_create(band);
+        lv_label_set_text(k, keys);
+        lv_obj_set_style_text_font(k, face(f_note), 0);
+        lv_obj_set_style_text_color(k, p.text_secondary, 0);
+        lv_obj_align(k, LV_ALIGN_TOP_LEFT, metric::kGutter, 19);
+    }
+}
+
+} // namespace screen

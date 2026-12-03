@@ -31,7 +31,7 @@ struct HelpRow {
 // the footer rather than being repeated in every table.
 
 constexpr std::array<HelpRow, 4> kStatusRows = {{
-    {"LEFT / RIGHT", "Move the highlight"},
+    {"ARROWS", "Move the highlight"},
     {"ENTER", "Use the lit icon"},
     {"TAB", "Next page"},
     {"HOLD ESC", "Exit the app"},
@@ -71,6 +71,13 @@ constexpr std::array<HelpRow, 3> kSystemRows = {{
     {"Y / N", "Answer the question"},
 }};
 
+constexpr std::array<HelpRow, 4> kNetworkRows = {{
+    {"UP / DOWN", "Pick a Wi-Fi config"},
+    {"ENTER", "Apply it (asks first)"},
+    {"Y / N", "Answer the question"},
+    {"ESC", "Back to the home row"},
+}};
+
 // What the badge calls each page, and which table it draws.
 struct PageHelp {
     const char* badge;
@@ -90,6 +97,8 @@ PageHelp help_for(model::AppPage page) {
             return {"JOBS", kJobsRows.data(), kJobsRows.size()};
         case model::AppPage::System:
             return {"SYSTEM", kSystemRows.data(), kSystemRows.size()};
+        case model::AppPage::Network:
+            return {"NETWORK", kNetworkRows.data(), kNetworkRows.size()};
         case model::AppPage::Status:
         default:
             return {"STATUS", kStatusRows.data(), kStatusRows.size()};

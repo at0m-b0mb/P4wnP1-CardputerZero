@@ -10,6 +10,7 @@
 #include "bindings.h"
 #include "redact.h"
 #include "rpc_client.h"
+#include "token_source.h"
 #include "theme.h"
 #include "ui_const.h"
 
@@ -29,12 +30,7 @@ std::string api_base() {
 }
 
 std::string token_path() {
-    if (const char* v = std::getenv("P4WNP1_TOKEN")) {
-        return v;
-    }
-    // The service's own local credential, the same file its CLI reads, so the
-    // panel holds no credential of its own.
-    return "/run/p4wnp1/local.token";
+    return service::default_token_path();
 }
 
 std::string endpoint_label() {
@@ -233,6 +229,21 @@ void StatusScreen::render() {
     }
     std::snprintf(buf, sizeof(buf), "%d running", g_snapshot.jobs_running);
     row("Jobs", buf, g_snapshot.jobs_running > 0);
+
+    // One line at the bottom that teaches navigation. Status is the landing
+    // screen, and it is the only one with no key-hint bar of its own (the
+    // navbar there carries the five action icons, not key hints), so without
+    // this line a first-time operator sees a dashboard, five mystery icons
+    // and no cue for what to press. The three keys below are the whole
+    // navigation vocabulary of the app -- move, open, next page -- and once
+    // they are known every other page is self-teaching from its hint bar.
+    auto* hint = lv_label_create(content_);
+    lv_label_set_text(hint, LV_SYMBOL_LEFT "  " LV_SYMBOL_RIGHT
+                            "  move     Enter  open     Tab  next page");
+    lv_obj_set_style_text_font(hint, face(f_note), 0);
+    lv_obj_set_style_text_color(hint, p.brass, 0);
+    lv_obj_set_style_text_opa(hint, LV_OPA_70, 0);
+    lv_obj_align(hint, LV_ALIGN_BOTTOM_LEFT, metric::kGutter, -2);
 }
 
 } // namespace screen

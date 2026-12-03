@@ -141,6 +141,39 @@ public:
     // this one. Harmless, so it is not confirmed.
     ActionOutcome set_led_blink(int count);
 
+    // --- Wi-Fi / Network page --------------------------------------------
+    //
+    // The Network page is modelled on the upstream P4wnP1 web console's
+    // Wi-Fi tab: it shows what the radio is doing right now, lists the
+    // Wi-Fi configurations stored on the device, and lets the operator
+    // switch between them. When the deployed config is an AP, it also
+    // shows the SSID+PSK and a WPA QR so a phone joins by scanning.
+    struct WifiInfo {
+        bool ok = false;
+        std::string current_mode;   // engine's own word ("AP_UP", "STA_CONNECTED", ...)
+        std::string current_ssid;   // whatever the radio is currently on
+        std::string ap_ssid;        // what WOULD be broadcast if armed as AP
+        std::string ap_psk;         // the PSK that pairs with it
+        int channel = 6;
+        bool ap_active = false;     // true iff current_mode begins with "AP"
+    };
+    WifiInfo fetch_wifi_info();
+
+    // The stored Wi-Fi templates ("ws_"-prefixed in the engine's datastore).
+    // These are WHAT the Network page lists -- separate from the master
+    // templates on the Loadouts page, which bundle USB + Wi-Fi + reflex
+    // state.
+    Listing list_wifi_templates();
+
+    // Apply a stored template by name. The engine reads the stored
+    // WiFiSettings and deploys it, so this is one call and survives a
+    // reboot. Returns the service's own refusal in words on failure.
+    ActionOutcome deploy_wifi_template(const std::string& name);
+
+    // Delete a stored template. Guarded on the UI side with a confirm band;
+    // the RPC itself is immediate and cannot be undone.
+    ActionOutcome delete_wifi_template(const std::string& name);
+
     const std::string& base_url() const { return base_url_; }
     void set_timeout_ms(long ms) { timeout_ms_ = ms; }
 

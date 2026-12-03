@@ -21,12 +21,13 @@ int page_to_int(model::AppPage page) {
 // how many there are, and (with the Tab hint) that more exist.
 std::string page_title(model::AppPage page) {
     switch (page) {
-        case model::AppPage::Status:   return "P4wnP1  1/6";
-        case model::AppPage::Cable:    return "USB Cable  2/6";
-        case model::AppPage::Payloads: return "Payloads  3/6";
-        case model::AppPage::Loadouts: return "Loadouts  4/6";
-        case model::AppPage::Jobs:     return "Jobs  5/6";
-        case model::AppPage::System:   return "System  6/6";
+        case model::AppPage::Status:   return "P4wnP1  1/7";
+        case model::AppPage::Cable:    return "USB Cable  2/7";
+        case model::AppPage::Payloads: return "Payloads  3/7";
+        case model::AppPage::Loadouts: return "Loadouts  4/7";
+        case model::AppPage::Jobs:     return "Jobs  5/7";
+        case model::AppPage::System:   return "System  6/7";
+        case model::AppPage::Network:  return "Network  7/7";
     }
     return "P4wnP1";
 }

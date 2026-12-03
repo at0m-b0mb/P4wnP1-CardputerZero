@@ -75,6 +75,16 @@ constexpr std::array<ShortcutSpec, 3> kSystemShortcuts = {{
     {"Tab", "Next page"},
 }};
 
+// Network page: list of stored Wi-Fi configs, or the QR+creds when the AP is
+// up. The hint set is the same either way -- Enter means "apply the one under
+// the cursor" when picking, and "turn AP off and go back" when the AP is on;
+// the on-screen confirm band spells out which it is.
+constexpr std::array<ShortcutSpec, 3> kNetworkShortcuts = {{
+    {"ESC", "Back"},
+    {"Enter", "Apply"},
+    {"Tab", "Next page"},
+}};
+
 // The hint bar replaces the icon row on every page that has keys worth
 // hinting -- which is every page except Status, where the icons ARE the
 // content. The count travels with the pointer so a page can hint three keys
@@ -91,6 +101,7 @@ ShortcutSet shortcuts_for(model::AppPage page) {
         case model::AppPage::Loadouts: return {kLoadoutShortcuts.data(), kLoadoutShortcuts.size()};
         case model::AppPage::Jobs:     return {kJobShortcuts.data(), kJobShortcuts.size()};
         case model::AppPage::System:   return {kSystemShortcuts.data(), kSystemShortcuts.size()};
+        case model::AppPage::Network:  return {kNetworkShortcuts.data(), kNetworkShortcuts.size()};
         case model::AppPage::Status:
         default:                       return {nullptr, 0};
     }

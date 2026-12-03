@@ -195,3 +195,7 @@
 #define LV_USE_SHADOW                      1
 #define LV_USE_GRADIENTS                   1
 #define LV_OBJ_STYLE_CACHE                 1
+
+/* QR code widget -- see lv_conf_cm0.h for the rationale. Enabled on desktop
+ * too so the simulator renders the Hotspot screen with the same code path. */
+#define LV_USE_QRCODE                      1

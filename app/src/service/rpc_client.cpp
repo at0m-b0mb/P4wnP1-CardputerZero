@@ -373,4 +373,79 @@ ActionOutcome RpcClient::set_led_blink(int count) {
     return outcome_of(call("SetLEDSettings", body.dump()), "the service would not set the LED");
 }
 
+// ---------------------------------------------------------------------------
+// Wi-Fi / Network page
+// ---------------------------------------------------------------------------
+
+RpcClient::WifiInfo RpcClient::fetch_wifi_info() {
+    WifiInfo info;
+
+    const RpcResult r = call("GetWiFiState");
+    if (!r.ok) {
+        return info;  // ok stays false -- caller shows "unknown", not empty.
+    }
+
+    const nlohmann::json doc = nlohmann::json::parse(r.body, nullptr, false);
+    if (doc.is_discarded() || !doc.is_object()) {
+        return info;
+    }
+
+    // Top-level `mode` is the live radio state. It is a STRING on this RPC
+    // (the engine encodes the enum as its name here), unlike the deploy
+    // path which takes an integer. "AP_UP" / "AP_STARTING" counts as armed.
+    if (auto it = doc.find("mode"); it != doc.end() && it->is_string()) {
+        info.current_mode = it->get<std::string>();
+        info.ap_active = info.current_mode.rfind("AP", 0) == 0;
+    }
+
+    // Whatever the radio is on RIGHT NOW. For STA_CONNECTED this is the
+    // joined network's SSID; for AP_UP this is the AP's own SSID.
+    if (auto it = doc.find("ssid"); it != doc.end() && it->is_string()) {
+        info.current_ssid = it->get<std::string>();
+    }
+
+    if (auto it = doc.find("channel"); it != doc.end() && it->is_number_integer()) {
+        info.channel = it->get<int>();
+    }
+
+    // The stored AP creds live under currentSettings.ap_BSS -- these are
+    // what WOULD be broadcast if AP mode is armed, regardless of what the
+    // radio is currently doing. Exposing them lets the Network page build
+    // a WPA QR before the operator even switches modes.
+    if (auto cs = doc.find("currentSettings"); cs != doc.end() && cs->is_object()) {
+        if (auto ap = cs->find("ap_BSS"); ap != cs->end() && ap->is_object()) {
+            if (auto s = ap->find("SSID"); s != ap->end() && s->is_string()) {
+                info.ap_ssid = s->get<std::string>();
+            }
+            if (auto p = ap->find("PSK"); p != ap->end() && p->is_string()) {
+                info.ap_psk = p->get<std::string>();
+            }
+        }
+        if (auto c = cs->find("channel"); c != cs->end() && c->is_number_integer()) {
+            info.channel = c->get<int>();
+        }
+    }
+
+    info.ok = true;
+    return info;
+}
+
+Listing RpcClient::list_wifi_templates() {
+    const RpcResult r = call("ListStoredWifiSettings");
+    if (!r.ok) {
+        return {};
+    }
+    return parse_string_array(r.body);
+}
+
+ActionOutcome RpcClient::deploy_wifi_template(const std::string& name) {
+    return msg_action("DeployStoredWifiSettings", name,
+                      "the service refused the Wi-Fi template");
+}
+
+ActionOutcome RpcClient::delete_wifi_template(const std::string& name) {
+    return msg_action("DeleteStoredWifiSettings", name,
+                      "the service would not delete it");
+}
+
 } // namespace service

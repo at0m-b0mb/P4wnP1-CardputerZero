@@ -20,6 +20,7 @@
 #include "loadouts_screen.h"
 #include "jobs_screen.h"
 #include "system_screen.h"
+#include "network_screen.h"
 #include "base_viewmodel.h"
 #include "theme.h"
 #include "toast.h"
@@ -371,16 +372,63 @@ private:
             }
         }
 
-        // Status screen (the home row): Left/Right move the focus ring across
-        // the five action icons and Enter runs the highlighted one. On the
-        // device there is no pointer, so this is the only way to reach Exit,
-        // Bold, Theme, Info and "enter the tools".
+        // Network screen: list of stored Wi-Fi configs the operator may apply,
+        // or the QR+creds view when the AP is already up. Enter arms the
+        // confirm band (band semantics shared with Payloads/Loadouts/System);
+        // Y commits; N dismisses. When AP is up the cursor is not shown and
+        // Enter means "disarm and go back to startup Wi-Fi".
+        if (view_model_.current_page() == model::AppPage::Network && !long_pressed) {
+            const int rows = screen::wifi_template_count();
+            const bool ap_up = screen::network_ap_active();
+            switch (key) {
+                case LV_KEY_UP:
+                    if (!ap_up) {
+                        view_model_.move_gadget_cursor(-1, rows);
+                    }
+                    return true;
+                case LV_KEY_DOWN:
+                    if (!ap_up) {
+                        view_model_.move_gadget_cursor(1, rows);
+                    }
+                    return true;
+                case LV_KEY_ENTER:
+                    if (view_model_.deploy_state() == 0 && (ap_up || rows > 0)) {
+                        screen::arm_network_apply(view_model_);
+                    }
+                    return true;
+                case 'y':
+                case 'Y':
+                    if (view_model_.deploy_state() == 1) {
+                        view_model_.set_deploy_state(2);
+                        lv_refr_now(nullptr);
+                        screen::confirm_network_apply(view_model_);
+                    }
+                    return true;
+                case 'n':
+                case 'N':
+                    if (view_model_.deploy_state() != 0) {
+                        view_model_.set_deploy_state(0);
+                    }
+                    return true;
+                default:
+                    break;
+            }
+        }
+
+        // Status screen (the home row): any arrow key moves the focus ring
+        // across the five action icons; Enter runs the highlighted one. Up/Down
+        // are the keys the first-time operator reaches for on a 4-way keypad,
+        // so the icons answer to those as well as to Left/Right -- the focus
+        // ring is a one-dimensional row, which arrow does the walking does not
+        // matter.
         if (view_model_.current_page() == model::AppPage::Status && !long_pressed) {
             switch (key) {
                 case LV_KEY_LEFT:
+                case LV_KEY_UP:
                     view_model_.move_nav_cursor(-1);
                     return true;
                 case LV_KEY_RIGHT:
+                case LV_KEY_DOWN:
                     view_model_.move_nav_cursor(1);
                     return true;
                 case LV_KEY_ENTER:

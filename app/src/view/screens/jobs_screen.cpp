@@ -11,6 +11,7 @@
 #include "freshness.h"
 #include "redact.h"
 #include "rpc_client.h"
+#include "token_source.h"
 #include "theme.h"
 #include "ui_const.h"
 
@@ -31,10 +32,7 @@ std::string api_base() {
 }
 
 std::string token_path() {
-    if (const char* v = std::getenv("P4WNP1_TOKEN")) {
-        return v;
-    }
-    return "/run/p4wnp1/local.token";
+    return service::default_token_path();
 }
 
 std::int64_t now_ms() {
