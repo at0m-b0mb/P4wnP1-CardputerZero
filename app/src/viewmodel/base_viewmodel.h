@@ -58,6 +58,15 @@ public:
     // confirm band. Every page change goes through here.
     void enter_page(model::AppPage page);
     void toggle_page();
+
+    // Home-row (Status screen) selection. The device has no pointer, so the
+    // five action icons across the bottom are only reachable by key: Left and
+    // Right move the highlight, Enter runs the highlighted action.
+    lv_subject_t* nav_cursor_subject();
+    int32_t nav_cursor() const;
+    void move_nav_cursor(int delta);
+    void activate_nav(int32_t index);
+
     void toggle_selected_gadget(int bit_count);
     void move_gadget_cursor(int delta, int row_count);
 
@@ -82,6 +91,7 @@ private:
     reactive::IntSubject current_page_subject_;
     reactive::IntSubject gadget_mask_subject_;
     reactive::IntSubject gadget_cursor_subject_;
+    reactive::IntSubject nav_cursor_subject_;
     reactive::IntSubject deploy_state_subject_;
     reactive::BoolSubject bold_text_subject_;
     reactive::BoolSubject info_visible_subject_;

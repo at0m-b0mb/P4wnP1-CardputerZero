@@ -177,6 +177,18 @@ private:
             return true;
         }
 
+        // Tab walks to the next page from anywhere: Status -> Cable ->
+        // Payloads -> Loadouts -> Jobs -> System -> back to Status. On a device
+        // with no pointer this is the single key that makes every page
+        // reachable -- without it the home row's "enter the tools" icon only
+        // ever reaches Cable and the four pages past it are stranded. ESC is
+        // the matching "back to home"; the two together are the whole
+        // page-to-page model the hint bars and help popup already promise.
+        if (key == '\t' && !long_pressed) {
+            view_model_.toggle_page();
+            return true;
+        }
+
         // Loadouts screen: deploy a stored bundle, pin one to boot, delete
         // one. All three pause on the same band, which is why the band
         // remembers WHICH it is asking about.
@@ -359,11 +371,40 @@ private:
             }
         }
 
+        // Status screen (the home row): Left/Right move the focus ring across
+        // the five action icons and Enter runs the highlighted one. On the
+        // device there is no pointer, so this is the only way to reach Exit,
+        // Bold, Theme, Info and "enter the tools".
+        if (view_model_.current_page() == model::AppPage::Status && !long_pressed) {
+            switch (key) {
+                case LV_KEY_LEFT:
+                    view_model_.move_nav_cursor(-1);
+                    return true;
+                case LV_KEY_RIGHT:
+                    view_model_.move_nav_cursor(1);
+                    return true;
+                case LV_KEY_ENTER:
+                    view_model_.activate_nav(view_model_.nav_cursor());
+                    return true;
+                default:
+                    break;
+            }
+        }
+
         // On the Cable screen, Esc first dismisses a confirm or a result; only
         // once the screen is idle does it mean "go back".
         if (view_model_.current_page() != model::AppPage::Status &&
             key == LV_KEY_ESC && !long_pressed && view_model_.deploy_state() != 0) {
             view_model_.set_deploy_state(0);
+            return true;
+        }
+
+        // From any sub-page with nothing armed, Esc returns to the home row --
+        // the "Back" that every sub-page's hint bar promises. On Status, Esc
+        // falls through to the hold-to-exit handling below instead.
+        if (view_model_.current_page() != model::AppPage::Status &&
+            key == LV_KEY_ESC && !long_pressed) {
+            view_model_.show_status_page();
             return true;
         }
 

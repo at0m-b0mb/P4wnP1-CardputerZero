@@ -30,12 +30,11 @@ struct HelpRow {
 // At most five rows fit the panel; the page key and the shared keys live in
 // the footer rather than being repeated in every table.
 
-constexpr std::array<HelpRow, 5> kStatusRows = {{
-    {"HOLD ESC / 4", "Exit"},
+constexpr std::array<HelpRow, 4> kStatusRows = {{
+    {"LEFT / RIGHT", "Move the highlight"},
+    {"ENTER", "Use the lit icon"},
     {"TAB", "Next page"},
-    {"5", "Text weight"},
-    {"6", "Light / dark"},
-    {"7", "Version info"},
+    {"HOLD ESC", "Exit the app"},
 }};
 
 constexpr std::array<HelpRow, 5> kCableRows = {{

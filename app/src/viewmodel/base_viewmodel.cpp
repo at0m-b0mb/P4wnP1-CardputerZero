@@ -6,6 +6,8 @@
 
 #include "base_viewmodel.h"
 
+#include <string>
+
 namespace viewmodel {
 namespace {
 
@@ -13,15 +15,39 @@ int page_to_int(model::AppPage page) {
     return static_cast<int>(page);
 }
 
+// The titlebar used to read "P4wnP1" on every page, so once you left the home
+// row nothing on screen told you which of the six pages you were on -- or that
+// there were six. The name plus "n/6" is the whole wayfinding: where you are,
+// how many there are, and (with the Tab hint) that more exist.
+std::string page_title(model::AppPage page) {
+    switch (page) {
+        case model::AppPage::Status:   return "P4wnP1  1/6";
+        case model::AppPage::Cable:    return "USB Cable  2/6";
+        case model::AppPage::Payloads: return "Payloads  3/6";
+        case model::AppPage::Loadouts: return "Loadouts  4/6";
+        case model::AppPage::Jobs:     return "Jobs  5/6";
+        case model::AppPage::System:   return "System  6/6";
+    }
+    return "P4wnP1";
+}
+
+// The Status screen's action row: Exit, Bold, Theme, Info, Enter-app. The
+// cursor starts on the last one (Enter-app) because getting into the tools is
+// the first thing the operator wants, and because defaulting onto Exit would
+// put the highlight on the one action that throws work away.
+constexpr int32_t kHomeIconCount = 5;
+constexpr int32_t kHomeDefaultCursor = 4;
+
 } // namespace
 
 BaseViewModel::BaseViewModel()
-    : title_subject_(model_.app_title()),
+    : title_subject_(page_title(model_.current_page()).c_str()),
       greeting_subject_(model_.greeting()),
       dark_mode_subject_(model_.dark_mode()),
       current_page_subject_(page_to_int(model_.current_page())),
       gadget_mask_subject_(0b000011),
       gadget_cursor_subject_(0),
+      nav_cursor_subject_(kHomeDefaultCursor),
       deploy_state_subject_(0),
       bold_text_subject_(false),
       info_visible_subject_(false),
@@ -51,6 +77,47 @@ lv_subject_t* BaseViewModel::gadget_mask_subject() {
 
 lv_subject_t* BaseViewModel::gadget_cursor_subject() {
     return gadget_cursor_subject_.native();
+}
+
+lv_subject_t* BaseViewModel::nav_cursor_subject() {
+    return nav_cursor_subject_.native();
+}
+
+int32_t BaseViewModel::nav_cursor() const {
+    return nav_cursor_subject_.value();
+}
+
+void BaseViewModel::move_nav_cursor(int delta) {
+    int32_t next = (nav_cursor_subject_.value() + delta) % kHomeIconCount;
+    if (next < 0) {
+        next += kHomeIconCount;
+    }
+    nav_cursor_subject_.set(next);
+}
+
+void BaseViewModel::activate_nav(int32_t index) {
+    // Same five actions the on-screen icons fire when clicked in the desktop
+    // simulator -- routed here so the key path and the pointer path cannot
+    // drift apart.
+    switch (index) {
+        case 0:
+            request_quit();
+            break;
+        case 1:
+            toggle_bold_text();
+            break;
+        case 2:
+            toggle_dark_mode();
+            break;
+        case 3:
+            toggle_info();
+            break;
+        case 4:
+            toggle_page();
+            break;
+        default:
+            break;
+    }
 }
 
 lv_subject_t* BaseViewModel::deploy_state_subject() {
@@ -108,6 +175,7 @@ void BaseViewModel::enter_page(model::AppPage page) {
     // System screen -- but it is wrong in a way that puts the highlight on
     // something the operator did not choose.
     gadget_cursor_subject_.set(0);
+    nav_cursor_subject_.set(kHomeDefaultCursor);
     deploy_state_subject_.set(0);
 
     publish_all();
@@ -186,7 +254,7 @@ void BaseViewModel::request_quit() {
 }
 
 void BaseViewModel::publish_all() {
-    title_subject_.set(model_.app_title());
+    title_subject_.set(page_title(model_.current_page()).c_str());
     greeting_subject_.set(model_.greeting());
     dark_mode_subject_.set(model_.dark_mode());
     current_page_subject_.set(page_to_int(model_.current_page()));
