@@ -8,3 +8,6 @@ app/dist/
 
 # the engine .deb is a build artifact, like app/dist
 engine/dist/
+
+# on-device E2E runs: frames pulled off the device, regenerated every run
+tools/device-e2e/out/

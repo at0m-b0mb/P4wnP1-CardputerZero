@@ -26,11 +26,14 @@ public:
 private:
     void build_content(lv_obj_t* content) override;
     void render();
+    void render_hint();
     void poll();
 
     static void poll_timer_cb(lv_timer_t* timer);
+    static void nav_cursor_changed(lv_observer_t* observer, lv_subject_t* subject);
 
     lv_obj_t* content_{nullptr};
+    lv_obj_t* hint_{nullptr};
     lv_timer_t* poll_timer_{nullptr};
 };
 

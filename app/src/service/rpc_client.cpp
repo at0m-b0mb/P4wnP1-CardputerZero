@@ -6,6 +6,8 @@
 
 #include "rpc_client.h"
 
+#include "script_names.h"
+
 #include <curl/curl.h>
 
 #include <nlohmann/json.hpp>
@@ -352,7 +354,10 @@ std::string RpcClient::job_label(int id) {
     if (!r.ok) {
         return {};
     }
-    return parse_job_label(r.body);
+    // The file it came from, when it came from a stored file: "cosmouse.js"
+    // tells the operator what is running; its first line of code does not.
+    const std::string name = script_name_for_source(parse_job_source(r.body), kHidScriptDir);
+    return name.empty() ? parse_job_label(r.body) : name;
 }
 
 // ---------------------------------------------------------------------------

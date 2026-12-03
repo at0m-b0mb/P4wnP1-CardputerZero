@@ -48,7 +48,7 @@ constexpr std::array<ShortcutSpec, 4> kCableShortcuts = {{
 constexpr std::array<ShortcutSpec, 4> kPayloadShortcuts = {{
     {"ESC", "Back"},
     {"Enter", "Run"},
-    {"X", "Stop all"},
+    {"S", "Stop all"},
     {"Tab", "Next"},
 }};
 
@@ -59,13 +59,13 @@ constexpr std::array<ShortcutSpec, 4> kPayloadShortcuts = {{
 constexpr std::array<ShortcutSpec, 4> kLoadoutShortcuts = {{
     {"ESC", "Back"},
     {"Enter", "Apply"},
-    {"X", "Delete"},
+    {"Del", "Delete"},
     {"Tab", "Next"},
 }};
 
 constexpr std::array<ShortcutSpec, 3> kJobShortcuts = {{
     {"ESC", "Back"},
-    {"X", "Stop all"},
+    {"S", "Stop all"},
     {"Tab", "Next page"},
 }};
 

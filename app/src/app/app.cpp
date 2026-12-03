@@ -209,8 +209,7 @@ private:
                 case 'B':
                     screen::arm_loadout_action(view_model_, screen::LoadoutAction::SetStartup);
                     return true;
-                case 'x':
-                case 'X':
+                case LV_KEY_DEL:
                     screen::arm_loadout_action(view_model_, screen::LoadoutAction::Delete);
                     return true;
                 case 'y':
@@ -232,11 +231,11 @@ private:
             }
         }
 
-        // Jobs screen: it polls itself, so the only key is "stop everything".
+        // Jobs screen: it polls itself, so the only key is S, "stop everything".
         if (view_model_.current_page() == model::AppPage::Jobs && !long_pressed) {
             switch (key) {
-                case 'x':
-                case 'X':
+                case 's':
+                case 'S':
                     // No confirmation: stopping only ever reduces what the
                     // attached host is being told.
                     screen::cancel_all_jobs(view_model_);
@@ -312,8 +311,8 @@ private:
                         view_model_.set_deploy_state(0);
                     }
                     return true;
-                case 'x':
-                case 'X':
+                case 's':
+                case 'S':
                     // Stop needs no confirmation: it only ever reduces what
                     // the attached host is being told.
                     screen::cancel_all_payloads(view_model_);
@@ -746,6 +745,8 @@ int Application::run() {
                 else if (name == "enter")  code = LV_KEY_ENTER;
                 else if (name == "esc")    code = LV_KEY_ESC;
                 else if (name == "space")  code = ' ';
+                else if (name == "del")    code = LV_KEY_DEL;
+                else if (name == "tab")    code = '\t';
                 else if (name.size() == 1) code = static_cast<uint32_t>(name[0]);
                 if (code != 0) {
                     replay_keys.push_back(code);

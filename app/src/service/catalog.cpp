@@ -148,4 +148,13 @@ std::string parse_job_label(const std::string& json, std::size_t max_chars) {
     return first_meaningful_line(src->get<std::string>(), max_chars);
 }
 
+std::string parse_job_source(const std::string& json) {
+    const nlohmann::json doc = nlohmann::json::parse(json, nullptr, false);
+    if (doc.is_discarded() || !doc.is_object()) {
+        return {};
+    }
+    const auto src = doc.find("source");
+    return (src != doc.end() && src->is_string()) ? src->get<std::string>() : std::string();
+}
+
 } // namespace service

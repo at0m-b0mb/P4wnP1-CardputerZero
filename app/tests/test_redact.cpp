@@ -59,6 +59,15 @@ int main() {
         set_redaction(false);
     }
 
+    std::printf("\n  wifi in words\n");
+    check(describe_wifi("STA_CONNECTED Home") == "connected to Home", "a joined network reads as words");
+    check(describe_wifi("STA_CONNECTED <ssid>") == "connected to <ssid>", "...a redacted SSID stays redacted");
+    check(describe_wifi("STA_CONNECTED") == "connected", "...no SSID, no dangling 'to'");
+    check(describe_wifi("STA_NOT_CONNECTED") == "client, not connected", "an unjoined client says so");
+    check(describe_wifi("AP_UP P4wnP1") == "hotspot P4wnP1", "the hotspot is named");
+    check(describe_wifi("idle") == "idle", "vocabulary passes through");
+    check(describe_wifi("AP HomeNetwork") == "AP HomeNetwork", "an unknown mode passes through untouched");
+
     std::printf("\n%s\n", failures == 0 ? "ALL REDACTION CHECKS PASS" : "REDACTION FAILURES PRESENT");
     return failures == 0 ? 0 : 1;
 }

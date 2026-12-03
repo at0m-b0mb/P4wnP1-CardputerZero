@@ -42,8 +42,17 @@ clang++ -std=c++17 -Wall -Wextra -I"$JSON" \
   src/service/catalog.cpp tests/test_catalog.cpp -o "$OUT/catalog"
 run "stored items and jobs" "$OUT/catalog"
 
+clang++ -std=c++17 -Wall -Wextra tests/test_keymap.cpp -o "$OUT/keymap"
+run "keyboard map" "$OUT/keymap"
+
+clang++ -std=c++17 -Wall -Wextra src/service/usb_link.cpp tests/test_usb_link.cpp -o "$OUT/usblink"
+run "usb link" "$OUT/usblink"
+
+clang++ -std=c++17 -Wall -Wextra src/service/script_names.cpp tests/test_script_names.cpp -o "$OUT/scriptnames"
+run "job script names" "$OUT/scriptnames"
+
 clang++ -std=c++17 -Wall -Wextra -I"$JSON" \
-  src/service/status_parse.cpp src/service/catalog.cpp src/service/rpc_client.cpp \
+  src/service/status_parse.cpp src/service/catalog.cpp src/service/rpc_client.cpp src/service/script_names.cpp \
   tests/test_rpc_integration.cpp \
   -lcurl -o "$OUT/rpc"
 printf 'test-token-not-a-real-credential' > "$OUT/good.token"

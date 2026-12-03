@@ -60,4 +60,10 @@ std::string display_ip(const std::string& value);
 std::string display_wifi(const std::string& value);
 std::string display_name(const std::string& value, int index);
 
+// The snapshot's "MODE ssid" in words: "STA_CONNECTED Home" reads
+// "connected to Home", "AP_UP P4wnP1" reads "hotspot P4wnP1". The engine's
+// enum names are for the engine; an unknown mode is passed through as-is.
+// Takes the already-displayed value, so a redacted SSID stays redacted.
+std::string describe_wifi(const std::string& mode_and_ssid);
+
 } // namespace service

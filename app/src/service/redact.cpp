@@ -98,4 +98,20 @@ std::string display_name(const std::string& value, int index) {
     return redaction_enabled() ? redact_name(value, index) : value;
 }
 
+std::string describe_wifi(const std::string& value) {
+    const std::size_t space = value.find(' ');
+    const std::string mode = value.substr(0, space);
+    const std::string ssid = space == std::string::npos ? "" : value.substr(space + 1);
+    if (mode == "STA_CONNECTED") {
+        return ssid.empty() ? "connected" : "connected to " + ssid;
+    }
+    if (mode == "STA_NOT_CONNECTED") {
+        return "client, not connected";
+    }
+    if (mode == "AP_UP") {
+        return ssid.empty() ? "hotspot on" : "hotspot " + ssid;
+    }
+    return value;
+}
+
 } // namespace service

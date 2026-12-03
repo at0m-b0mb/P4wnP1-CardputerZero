@@ -11,6 +11,7 @@
 #include "redact.h"
 #include "rpc_client.h"
 #include "token_source.h"
+#include "usb_link.h"
 #include "theme.h"
 #include "ui_const.h"
 
@@ -37,9 +38,8 @@ std::string token_path() {
 // every cursor move and the list does not change under the operator's thumb.
 std::vector<std::string> g_payloads;
 std::string g_message;
+bool g_message_is_warning = false;
 int g_running_jobs = 0;
-
-constexpr int kRowPitch = 14;
 
 } // namespace
 
@@ -60,13 +60,24 @@ void run_selected_payload(viewmodel::BaseViewModel& view_model) {
     const service::RunOutcome out = client.run_payload(g_payloads[static_cast<std::size_t>(cursor)]);
 
     if (out.ok) {
-        char buf[64];
-        std::snprintf(buf, sizeof(buf), "Started. Job %d is typing into the host.", out.job_id);
+        // Say where the keystrokes are going, because the engine cannot: it
+        // accepts a job whether or not any computer is listening.
+        const bool listening = service::read_usb_link() == service::UsbLink::Connected;
+        char buf[96];
+        if (listening) {
+            std::snprintf(buf, sizeof(buf), "Job %d started: typing into the computer.", out.job_id);
+        }
+        else {
+            std::snprintf(buf, sizeof(buf), "Job %d started, but no computer is connected.", out.job_id);
+        }
         g_message = buf;
+        g_message_is_warning = !listening;
+        ++g_running_jobs;
         view_model.set_deploy_state(3);
     }
     else {
         g_message = out.error;
+        g_message_is_warning = false;
         view_model.set_deploy_state(4);
     }
 }
@@ -79,6 +90,10 @@ void cancel_all_payloads(viewmodel::BaseViewModel& view_model) {
     const bool stopped = client.cancel_all_jobs();
     g_message = stopped ? "Stopped. Nothing is typing now."
                         : "Could not stop the running jobs.";
+    g_message_is_warning = false;
+    if (stopped) {
+        g_running_jobs = 0;
+    }
     view_model.set_deploy_state(stopped ? 3 : 4);
 }
 
@@ -149,22 +164,38 @@ void PayloadsScreen::render() {
     }
 
     // --- header: how many, and what is already running ---------------------
+    const int count = static_cast<int>(g_payloads.size());
+    const service::UsbLink link = service::read_usb_link();
     char head[48];
-    std::snprintf(head, sizeof(head), "%d payloads", static_cast<int>(g_payloads.size()));
+    std::snprintf(head, sizeof(head), "Payload %d of %d", cursor + 1, count);
     auto* caption = lv_label_create(content_);
     lv_label_set_text(caption, head);
     lv_obj_set_style_text_font(caption, face(f_label), 0);
     lv_obj_set_style_text_color(caption, p.text_secondary, 0);
     lv_obj_align(caption, LV_ALIGN_TOP_LEFT, metric::kGutter, 3);
 
-    if (g_running_jobs > 0) {
-        char jobs[32];
-        std::snprintf(jobs, sizeof(jobs), "%d running", g_running_jobs);
+    // Top right: whether anything can receive a payload, then what is
+    // already running. A missing computer outranks a running count, because
+    // a running job with no computer is the thing the operator cannot see.
+    {
+        char right[40] = "";
+        lv_color_t tone = p.brass;
+        if (link != service::UsbLink::Connected) {
+            std::snprintf(right, sizeof(right), "%s", service::usb_link_summary(link));
+            tone = p.warning;
+        }
+        else if (g_running_jobs > 0) {
+            std::snprintf(right, sizeof(right), "%d running", g_running_jobs);
+        }
+        else {
+            std::snprintf(right, sizeof(right), "computer connected");
+            tone = p.success;
+        }
         auto* j = lv_label_create(content_);
-        lv_label_set_text(j, jobs);
-        lv_obj_set_style_text_font(j, face(f_value), 0);
-        lv_obj_set_style_text_color(j, p.brass, 0);
-        lv_obj_align(j, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 3);
+        lv_label_set_text(j, right);
+        lv_obj_set_style_text_font(j, face(f_note), 0);
+        lv_obj_set_style_text_color(j, tone, 0);
+        lv_obj_align(j, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 4);
     }
 
     auto* rule = lv_obj_create(content_);
@@ -175,31 +206,30 @@ void PayloadsScreen::render() {
     lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, 17);
 
     // --- the list, scrolled to keep the cursor in view ---------------------
-    const int count = static_cast<int>(g_payloads.size());
-    int first = 0;
-    if (count > kPayloadRowsVisible) {
-        first = cursor - (kPayloadRowsVisible / 2);
-        if (first < 0) {
-            first = 0;
-        }
-        if (first > count - kPayloadRowsVisible) {
-            first = count - kPayloadRowsVisible;
-        }
-    }
+    const int visible = list_rows_that_fit(state != 0);
+    const int first = list_first_row(cursor, count, visible);
 
-    for (int row = 0; row < kPayloadRowsVisible && first + row < count; ++row) {
+    for (int row = 0; row < visible && first + row < count; ++row) {
         const int index = first + row;
         const bool here = index == cursor;
-        const int y = 22 + row * kRowPitch;
+        const int y = kListTop + row * kListPitch;
 
         if (here) {
             auto* hl = lv_obj_create(content_);
             lv_obj_remove_style_all(hl);
-            lv_obj_set_size(hl, kScreenWidth - (metric::kGutter * 2) + 6, kRowPitch - 1);
+            lv_obj_set_size(hl, kScreenWidth - (metric::kGutter * 2) + 6, kListPitch);
             lv_obj_set_style_radius(hl, 2, 0);
-            lv_obj_set_style_bg_color(hl, p.button, 0);
-            lv_obj_set_style_bg_opa(hl, LV_OPA_COVER, 0);
+            // A brass-tinted bar with a brass edge: #1A1A1A on true black was
+            // a cursor nobody could see.
+            lv_obj_set_style_bg_color(hl, p.brass, 0);
+            lv_obj_set_style_bg_opa(hl, LV_OPA_20, 0);
+            lv_obj_set_style_border_color(hl, p.brass, 0);
+            lv_obj_set_style_border_width(hl, 2, 0);
+            lv_obj_set_style_border_side(hl, LV_BORDER_SIDE_LEFT, 0);
             lv_obj_align(hl, LV_ALIGN_TOP_LEFT, metric::kGutter - 3, y - 1);
+            // Beneath every label, or it clips the row above's descenders
+            // ("hidtest1.js" drew as "hidtest1.is").
+            lv_obj_move_background(hl);
         }
 
         auto* name = lv_label_create(content_);
@@ -220,19 +250,27 @@ void PayloadsScreen::render() {
     lv_color_t tone = p.text_disabled;
     switch (state) {
         case 1:
-            // Named, not implied: this types into whatever is plugged in.
-            message = "Run it? This types into the attached host.";
-            tone = p.brass;
+            // Named, not implied: this types into whatever is plugged in --
+            // and when nothing is, say so before the operator commits.
+            if (link == service::UsbLink::Connected) {
+                message = "Run it? It types into the connected computer.";
+                tone = p.brass;
+            }
+            else {
+                message = link == service::UsbLink::HostMode
+                              ? "USB is on HOST: nothing will receive it. Run anyway?"
+                              : "No computer connected. Run anyway?";
+                tone = p.warning;
+            }
             break;
         case 2: message = "Starting..."; tone = p.text_secondary; break;
-        case 3: message = g_message.c_str(); tone = p.success; break;
+        case 3: message = g_message.c_str(); tone = g_message_is_warning ? p.warning : p.success; break;
         case 4:
         default: message = g_message.empty() ? "It would not run." : g_message.c_str();
                  tone = p.error;
                  break;
     }
 
-    constexpr int kBandHeight = 34;
     auto* band = lv_obj_create(content_);
     lv_obj_remove_style_all(band);
     lv_obj_set_size(band, kScreenWidth, kBandHeight);
@@ -255,15 +293,26 @@ void PayloadsScreen::render() {
     // Without it the label is content-sized, a long message wraps to a second
     // line, and that line prints straight through the key hints below -- which
     // is how "Apply airgap? ..." came out overlapping "Y yes  N cancel".
-    lv_obj_set_height(text, metric::kTextNote + 2);
-    lv_obj_align(text, LV_ALIGN_TOP_LEFT, metric::kGutter, 5);
+    lv_obj_set_height(text, band_line_height(face(f_note)));
+    lv_obj_align(text, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 0));
+
+    if (state == 3 && g_message_is_warning) {
+        auto* advice = lv_label_create(band);
+        lv_label_set_text(advice, service::usb_link_advice(link));
+        lv_obj_set_style_text_font(advice, face(f_note), 0);
+        lv_obj_set_style_text_color(advice, p.text_secondary, 0);
+        lv_obj_set_width(advice, kScreenWidth - (metric::kGutter * 2));
+        lv_label_set_long_mode(advice, LV_LABEL_LONG_DOT);
+        lv_obj_set_height(advice, band_line_height(face(f_note)));
+        lv_obj_align(advice, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 1));
+    }
 
     if (state == 1) {
         auto* keys = lv_label_create(band);
         lv_label_set_text(keys, "Y run    N cancel");
         lv_obj_set_style_text_font(keys, face(f_note), 0);
         lv_obj_set_style_text_color(keys, p.text_secondary, 0);
-        lv_obj_align(keys, LV_ALIGN_TOP_LEFT, metric::kGutter, 19);
+        lv_obj_align(keys, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 1));
     }
 }
 

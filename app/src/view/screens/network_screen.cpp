@@ -40,7 +40,6 @@ std::vector<std::string> g_templates;
 bool g_listed_ok = false;      // did the shelf answer, as opposed to being empty
 std::string g_message;
 
-constexpr int kRowPitch = 14;
 
 // http://172.24.0.1:8000 is where the engine serves its web UI when the AP
 // is up (defaults.go:82-89 in upstream). Printed below the join info so the
@@ -322,23 +321,41 @@ void NetworkScreen::render() {
 
     // ----- STA / disconnected / unknown: current state + template shelf --
     {
-        char head[64];
-        std::snprintf(head, sizeof(head), "Mode: %s",
-                      g_info.current_mode.empty() ? "unknown" : g_info.current_mode.c_str());
+        // Say what the radio is doing in words; the engine's enum names
+        // ("STA_CONNECTED") are for the engine.
+        const std::string& m = g_info.current_mode;
+        char head[80];
+        lv_color_t head_tone = p.text_secondary;
+        if (m == "STA_CONNECTED" && !g_info.current_ssid.empty()) {
+            std::snprintf(head, sizeof(head), "Connected to %s", g_info.current_ssid.c_str());
+            head_tone = p.success;
+        }
+        else if (m.rfind("STA", 0) == 0) {
+            std::snprintf(head, sizeof(head), "Wi-Fi client, not connected");
+            head_tone = p.warning;
+        }
+        else if (m.empty() || m == "UNKNOWN") {
+            std::snprintf(head, sizeof(head), "Wi-Fi state unknown");
+        }
+        else {
+            std::snprintf(head, sizeof(head), "Wi-Fi: %s", m.c_str());
+        }
         auto* mode = lv_label_create(content_);
         lv_label_set_text(mode, head);
         lv_obj_set_style_text_font(mode, face(f_label), 0);
-        lv_obj_set_style_text_color(mode, p.text_secondary, 0);
+        lv_obj_set_style_text_color(mode, head_tone, 0);
+        lv_obj_set_width(mode, 200);
+        lv_label_set_long_mode(mode, LV_LABEL_LONG_DOT);
         lv_obj_align(mode, LV_ALIGN_TOP_LEFT, metric::kGutter, 3);
 
-        if (!g_info.current_ssid.empty()) {
-            char s[64];
-            std::snprintf(s, sizeof(s), "on %s", g_info.current_ssid.c_str());
-            auto* ssid = lv_label_create(content_);
-            lv_label_set_text(ssid, s);
-            lv_obj_set_style_text_font(ssid, face(f_note), 0);
-            lv_obj_set_style_text_color(ssid, p.brass, 0);
-            lv_obj_align(ssid, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 4);
+        if (g_listed_ok && !g_templates.empty()) {
+            char s[40];
+            std::snprintf(s, sizeof(s), "%d stored", static_cast<int>(g_templates.size()));
+            auto* stored = lv_label_create(content_);
+            lv_label_set_text(stored, s);
+            lv_obj_set_style_text_font(stored, face(f_note), 0);
+            lv_obj_set_style_text_color(stored, p.text_disabled, 0);
+            lv_obj_align(stored, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 4);
         }
     }
 
@@ -372,29 +389,29 @@ void NetworkScreen::render() {
     else {
         const int32_t cursor = view_model().gadget_cursor();
         const int count = static_cast<int>(g_templates.size());
-        int first = 0;
-        if (count > kNetworkRowsVisible) {
-            first = cursor - (kNetworkRowsVisible / 2);
-            if (first < 0) {
-                first = 0;
-            }
-            if (first > count - kNetworkRowsVisible) {
-                first = count - kNetworkRowsVisible;
-            }
-        }
-        for (int row = 0; row < kNetworkRowsVisible && first + row < count; ++row) {
+        const int visible = list_rows_that_fit(state != 0);
+        const int first = list_first_row(cursor, count, visible);
+        for (int row = 0; row < visible && first + row < count; ++row) {
             const int index = first + row;
             const bool here = index == cursor;
-            const int y = 22 + row * kRowPitch;
+            const int y = kListTop + row * kListPitch;
 
             if (here) {
                 auto* hl = lv_obj_create(content_);
                 lv_obj_remove_style_all(hl);
-                lv_obj_set_size(hl, kScreenWidth - (metric::kGutter * 2) + 6, kRowPitch - 1);
+                lv_obj_set_size(hl, kScreenWidth - (metric::kGutter * 2) + 6, kListPitch);
                 lv_obj_set_style_radius(hl, 2, 0);
-                lv_obj_set_style_bg_color(hl, p.button, 0);
-                lv_obj_set_style_bg_opa(hl, LV_OPA_COVER, 0);
+                // A brass-tinted bar with a brass edge: #1A1A1A on true black was
+                // a cursor nobody could see.
+                lv_obj_set_style_bg_color(hl, p.brass, 0);
+                lv_obj_set_style_bg_opa(hl, LV_OPA_20, 0);
+                lv_obj_set_style_border_color(hl, p.brass, 0);
+                lv_obj_set_style_border_width(hl, 2, 0);
+                lv_obj_set_style_border_side(hl, LV_BORDER_SIDE_LEFT, 0);
                 lv_obj_align(hl, LV_ALIGN_TOP_LEFT, metric::kGutter - 3, y - 1);
+                // Beneath every label, or it clips the row above's descenders
+                // ("hidtest1.js" drew as "hidtest1.is").
+                lv_obj_move_background(hl);
             }
 
             auto* label = lv_label_create(content_);
@@ -404,6 +421,19 @@ void NetworkScreen::render() {
             lv_obj_set_width(label, kScreenWidth - (metric::kGutter * 2));
             lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
             lv_obj_align(label, LV_ALIGN_TOP_LEFT, metric::kGutter, y);
+        }
+
+        // What Enter does, and where the hotspot's QR comes from -- the list
+        // alone does not say that picking an access-point setup is how a
+        // phone gets onto the device. Only when the rows leave room for it.
+        if (state == 0 && count <= list_rows_that_fit(false) - 2) {
+            auto* note = lv_label_create(content_);
+            lv_label_set_text(note, "Enter applies a setup. A hotspot setup shows a QR\n"
+                                    "here so a phone can join and open the web console.");
+            lv_obj_set_style_text_font(note, face(f_note), 0);
+            lv_obj_set_style_text_color(note, p.text_disabled, 0);
+            lv_obj_set_width(note, kScreenWidth - (metric::kGutter * 2));
+            lv_obj_align(note, LV_ALIGN_BOTTOM_LEFT, metric::kGutter, -2);
         }
     }
 
@@ -440,8 +470,6 @@ draw_band:
             tone = p.error;
             break;
     }
-
-    constexpr int kBandHeight = 34;
     auto* band = lv_obj_create(content_);
     lv_obj_remove_style_all(band);
     lv_obj_set_size(band, kScreenWidth, kBandHeight);
@@ -460,15 +488,15 @@ draw_band:
     lv_obj_set_style_text_color(text, tone, 0);
     lv_obj_set_width(text, kScreenWidth - (metric::kGutter * 2));
     lv_label_set_long_mode(text, LV_LABEL_LONG_DOT);
-    lv_obj_set_height(text, metric::kTextNote + 2);
-    lv_obj_align(text, LV_ALIGN_TOP_LEFT, metric::kGutter, 5);
+    lv_obj_set_height(text, band_line_height(face(f_note)));
+    lv_obj_align(text, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 0));
 
     if (state == 1) {
         auto* k = lv_label_create(band);
         lv_label_set_text(k, keys);
         lv_obj_set_style_text_font(k, face(f_note), 0);
         lv_obj_set_style_text_color(k, p.text_secondary, 0);
-        lv_obj_align(k, LV_ALIGN_TOP_LEFT, metric::kGutter, 19);
+        lv_obj_align(k, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 1));
     }
 }
 

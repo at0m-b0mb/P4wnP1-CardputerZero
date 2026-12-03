@@ -11,6 +11,7 @@
 #include "redact.h"
 #include "rpc_client.h"
 #include "token_source.h"
+#include "usb_link.h"
 #include "theme.h"
 #include "ui_const.h"
 
@@ -53,6 +54,10 @@ service::StatusSnapshot g_snapshot;
 bool g_ever_reached = false;
 bool g_last_attempt_ok = false;
 std::int64_t g_last_ok_ms = 0;
+
+// Labels "Address" and "Target" fit in 64 px at 12 px; 84 wasted the room a
+// value needs ("usb 172.16.0.1   wlan 172.24.0.1").
+constexpr int kValueColumn = 64;
 
 void age_text(char* buf, std::size_t n, int age_ms) {
     const int s = age_ms / 1000;
@@ -106,6 +111,7 @@ void StatusScreen::poll() {
 
 void StatusScreen::build_content(lv_obj_t* content) {
     content_ = content;
+    lv_subject_add_observer_obj(view_model().nav_cursor_subject(), nav_cursor_changed, content, this);
     poll();
     poll_timer_ = lv_timer_create(poll_timer_cb, kStatusPollMs, this);
 }
@@ -117,6 +123,7 @@ void StatusScreen::render() {
         return;
     }
     lv_obj_clean(content_);
+    hint_ = nullptr;
 
     const bool dark = lv_subject_get_int(view_model().dark_mode_subject()) != 0;
     const ThemePalette p = palette(dark);
@@ -156,6 +163,7 @@ void StatusScreen::render() {
         rule_at(46);
         text_at("Waiting for a P4wnP1 service at", face(f_note), p.text_disabled, 56);
         text_at(endpoint_label().c_str(), face(f_value), p.brass, 72);
+        render_hint();
         return;
     }
 
@@ -192,7 +200,7 @@ void StatusScreen::render() {
     const lv_color_t dim_colour = p.text_disabled;
 
     int y = 22;
-    const auto row = [&](const char* name, const char* value, bool emphasised) {
+    const auto row = [&](const char* name, const char* value, lv_color_t colour) {
         auto* k = lv_label_create(content_);
         lv_label_set_text(k, name);
         lv_obj_set_style_text_font(k, face(f_label), 0);
@@ -202,48 +210,99 @@ void StatusScreen::render() {
         auto* v = lv_label_create(content_);
         lv_label_set_text(v, value);
         lv_obj_set_style_text_font(v, face(f_value), 0);
-        lv_obj_set_style_text_color(v, emphasised ? value_colour : dim_colour, 0);
-        lv_obj_align(v, LV_ALIGN_TOP_LEFT, metric::kGutter + 84, y);
-        y += 14;
+        lv_obj_set_style_text_color(v, colour, 0);
+        lv_obj_set_width(v, kScreenWidth - metric::kGutter * 2 - kValueColumn);
+        lv_label_set_long_mode(v, LV_LABEL_LONG_DOT);
+        lv_obj_align(v, LV_ALIGN_TOP_LEFT, metric::kGutter + kValueColumn, y);
+        y += kListPitch;
     };
+    const auto shown = [&](bool emphasised) { return emphasised ? value_colour : dim_colour; };
 
-    char buf[64];
+    char buf[96];
     // Redaction is display-time only: the snapshot still holds the real
     // values and everything else still acts on them. On real hardware these
-    // three fields are the operator's own network, and the store requires
+    // fields are the operator's own network, and the store requires
     // screenshots.
     const std::string usb = service::usb_summary(g_snapshot);
     const std::string usbeth = service::display_ip(service::interface_ip(g_snapshot, "usbeth"));
     const std::string wlan = service::display_ip(service::interface_ip(g_snapshot, "wlan0"));
-    const std::string wifi = service::display_wifi(g_snapshot.wifi);
+    const std::string wifi = service::describe_wifi(service::display_wifi(g_snapshot.wifi));
 
-    row("USB", g_snapshot.usb_ok ? usb.c_str() : "unknown", g_snapshot.usb_composed);
-    row("usbeth", usbeth.empty() ? "none" : usbeth.c_str(), !usbeth.empty());
-    row("wlan0", wlan.empty() ? "none" : wlan.c_str(), !wlan.empty());
-    row("Wi-Fi", g_snapshot.wifi_ok ? wifi.c_str() : "unavailable", g_snapshot.wifi_ok);
+    // Five rows is what fits above the hint line: 22 + 5 x 14 = 92, and the
+    // hint sits at 96..109. A sixth row is what printed "Jobs" through the
+    // hint in 0.6.2 and 0.6.3.
+    row("USB", g_snapshot.usb_ok ? usb.c_str() : "unknown", shown(g_snapshot.usb_composed));
+
+    // Whether a computer is on the other end. Read here, not from the
+    // service: the service does not say, and it is the first thing to check
+    // when a payload "runs" and nothing types.
+    const service::UsbLink link = service::read_usb_link();
+    row("Target", service::usb_link_summary(link),
+        link == service::UsbLink::Connected ? p.success : p.warning);
+
+    row("Wi-Fi", g_snapshot.wifi_ok ? wifi.c_str() : "unavailable", shown(g_snapshot.wifi_ok));
+
+    if (usbeth.empty() && wlan.empty()) {
+        std::snprintf(buf, sizeof(buf), "none");
+    }
+    else {
+        std::snprintf(buf, sizeof(buf), "%s%s%s%s%s",
+                      usbeth.empty() ? "" : "usb ", usbeth.c_str(),
+                      (!usbeth.empty() && !wlan.empty()) ? "   " : "",
+                      wlan.empty() ? "" : "wlan ", wlan.c_str());
+    }
+    row("Address", buf, shown(!usbeth.empty() || !wlan.empty()));
 
     if (g_snapshot.reflexes_ok) {
-        std::snprintf(buf, sizeof(buf), "%d of %d armed",
-                      g_snapshot.reflexes_armed, g_snapshot.reflexes);
-        row("Reflexes", buf, g_snapshot.reflexes_armed > 0);
+        std::snprintf(buf, sizeof(buf), "%d running   %d/%d reflexes armed",
+                      g_snapshot.jobs_running, g_snapshot.reflexes_armed, g_snapshot.reflexes);
     }
-    std::snprintf(buf, sizeof(buf), "%d running", g_snapshot.jobs_running);
-    row("Jobs", buf, g_snapshot.jobs_running > 0);
+    else {
+        std::snprintf(buf, sizeof(buf), "%d running", g_snapshot.jobs_running);
+    }
+    row("Jobs", buf, shown(g_snapshot.jobs_running > 0));
 
-    // One line at the bottom that teaches navigation. Status is the landing
-    // screen, and it is the only one with no key-hint bar of its own (the
-    // navbar there carries the five action icons, not key hints), so without
-    // this line a first-time operator sees a dashboard, five mystery icons
-    // and no cue for what to press. The three keys below are the whole
-    // navigation vocabulary of the app -- move, open, next page -- and once
-    // they are known every other page is self-teaching from its hint bar.
-    auto* hint = lv_label_create(content_);
-    lv_label_set_text(hint, LV_SYMBOL_LEFT "  " LV_SYMBOL_RIGHT
-                            "  move     Enter  open     Tab  next page");
-    lv_obj_set_style_text_font(hint, face(f_note), 0);
-    lv_obj_set_style_text_color(hint, p.brass, 0);
-    lv_obj_set_style_text_opa(hint, LV_OPA_70, 0);
-    lv_obj_align(hint, LV_ALIGN_BOTTOM_LEFT, metric::kGutter, -2);
+    render_hint();
+}
+
+void StatusScreen::render_hint() {
+    using namespace view;
+    if (!content_ || !lv_obj_is_valid(content_)) {
+        return;
+    }
+    if (hint_ && lv_obj_is_valid(hint_)) {
+        lv_obj_delete(hint_);
+    }
+    const bool dark = lv_subject_get_int(view_model().dark_mode_subject()) != 0;
+    const ThemePalette p = palette(dark);
+    auto* f_note = assets().load_standard_font(metric::kTextNote, app::StandardFontWeight::Regular);
+
+    // The five icons under this line have no words of their own, so the line
+    // names the one that is lit, then the three keys of the whole app.
+    // Plain ASCII: the Font-Awesome LV_SYMBOL_* arrows do not exist in this
+    // face, which is what drew garbage in 0.6.2.
+    static constexpr const char* kIconNames[] = {
+        "Exit the app", "Bold text", "Light / dark", "About", "Open the tools",
+    };
+    const int32_t lit = view_model().nav_cursor();
+    const char* name = (lit >= 0 && lit < 5) ? kIconNames[lit] : "";
+    char text[96];
+    std::snprintf(text, sizeof(text), "%s   |   arrows move  Enter select  Tab pages", name);
+
+    hint_ = lv_label_create(content_);
+    lv_label_set_text(hint_, text);
+    lv_obj_set_style_text_font(hint_, f_note ? f_note : &lv_font_montserrat_12, 0);
+    lv_obj_set_style_text_color(hint_, p.brass, 0);
+    lv_obj_set_width(hint_, kScreenWidth - metric::kGutter * 2);
+    lv_label_set_long_mode(hint_, LV_LABEL_LONG_DOT);
+    lv_obj_align(hint_, LV_ALIGN_BOTTOM_LEFT, metric::kGutter, -1);
+}
+
+void StatusScreen::nav_cursor_changed(lv_observer_t* observer, lv_subject_t*) {
+    auto* self = static_cast<StatusScreen*>(lv_observer_get_user_data(observer));
+    if (self) {
+        self->render_hint();
+    }
 }
 
 } // namespace screen

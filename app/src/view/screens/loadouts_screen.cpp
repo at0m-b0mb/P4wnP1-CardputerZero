@@ -42,7 +42,6 @@ bool g_startup_known = false;
 std::string g_message;
 LoadoutAction g_pending = LoadoutAction::None;
 
-constexpr int kRowPitch = 14;
 
 void refresh(service::RpcClient& client) {
     const service::Listing shelf = client.list_loadouts();
@@ -249,32 +248,32 @@ void LoadoutsScreen::render() {
 
     // --- the shelf, scrolled to keep the cursor in view --------------------
     const int count = static_cast<int>(g_loadouts.size());
-    int first = 0;
-    if (count > kLoadoutRowsVisible) {
-        first = cursor - (kLoadoutRowsVisible / 2);
-        if (first < 0) {
-            first = 0;
-        }
-        if (first > count - kLoadoutRowsVisible) {
-            first = count - kLoadoutRowsVisible;
-        }
-    }
+    const int visible = list_rows_that_fit(state != 0);
+    const int first = list_first_row(cursor, count, visible);
 
-    for (int row = 0; row < kLoadoutRowsVisible && first + row < count; ++row) {
+    for (int row = 0; row < visible && first + row < count; ++row) {
         const int index = first + row;
         const bool here = index == cursor;
-        const int y = 22 + row * kRowPitch;
+        const int y = kListTop + row * kListPitch;
         const std::string& name = g_loadouts[static_cast<std::size_t>(index)];
         const bool boots = g_startup_known && !g_startup.empty() && name == g_startup;
 
         if (here) {
             auto* hl = lv_obj_create(content_);
             lv_obj_remove_style_all(hl);
-            lv_obj_set_size(hl, kScreenWidth - (metric::kGutter * 2) + 6, kRowPitch - 1);
+            lv_obj_set_size(hl, kScreenWidth - (metric::kGutter * 2) + 6, kListPitch);
             lv_obj_set_style_radius(hl, 2, 0);
-            lv_obj_set_style_bg_color(hl, p.button, 0);
-            lv_obj_set_style_bg_opa(hl, LV_OPA_COVER, 0);
+            // A brass-tinted bar with a brass edge: #1A1A1A on true black was
+            // a cursor nobody could see.
+            lv_obj_set_style_bg_color(hl, p.brass, 0);
+            lv_obj_set_style_bg_opa(hl, LV_OPA_20, 0);
+            lv_obj_set_style_border_color(hl, p.brass, 0);
+            lv_obj_set_style_border_width(hl, 2, 0);
+            lv_obj_set_style_border_side(hl, LV_BORDER_SIDE_LEFT, 0);
             lv_obj_align(hl, LV_ALIGN_TOP_LEFT, metric::kGutter - 3, y - 1);
+            // Beneath every label, or it clips the row above's descenders
+            // ("hidtest1.js" drew as "hidtest1.is").
+            lv_obj_move_background(hl);
         }
 
         auto* label = lv_label_create(content_);
@@ -340,8 +339,6 @@ void LoadoutsScreen::render() {
             tone = p.error;
             break;
     }
-
-    constexpr int kBandHeight = 34;
     auto* band = lv_obj_create(content_);
     lv_obj_remove_style_all(band);
     lv_obj_set_size(band, kScreenWidth, kBandHeight);
@@ -364,15 +361,15 @@ void LoadoutsScreen::render() {
     // Without it the label is content-sized, a long message wraps to a second
     // line, and that line prints straight through the key hints below -- which
     // is how "Apply airgap? ..." came out overlapping "Y yes  N cancel".
-    lv_obj_set_height(text, metric::kTextNote + 2);
-    lv_obj_align(text, LV_ALIGN_TOP_LEFT, metric::kGutter, 5);
+    lv_obj_set_height(text, band_line_height(face(f_note)));
+    lv_obj_align(text, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 0));
 
     if (state == 1) {
         auto* k = lv_label_create(band);
         lv_label_set_text(k, keys);
         lv_obj_set_style_text_font(k, face(f_note), 0);
         lv_obj_set_style_text_color(k, p.text_secondary, 0);
-        lv_obj_align(k, LV_ALIGN_TOP_LEFT, metric::kGutter, 19);
+        lv_obj_align(k, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 1));
     }
 }
 

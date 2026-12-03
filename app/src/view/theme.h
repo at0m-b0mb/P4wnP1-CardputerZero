@@ -14,6 +14,50 @@ constexpr int kScreenWidth    = 320;
 constexpr int kScreenHeight   = 170;
 constexpr int kTitleBarHeight = 30;
 constexpr int kNavBarHeight   = 30;
+constexpr int kContentHeight  = kScreenHeight - kTitleBarHeight - kNavBarHeight;
+
+// Every list page shares one geometry: a caption, a rule, rows from kListTop
+// at kListPitch, and an optional confirm/result band of kBandHeight pinned to
+// the bottom. A list must stop above the band, never run underneath it.
+constexpr int kListTop    = 22;
+constexpr int kListPitch  = 14;
+constexpr int kBandHeight = 36;
+constexpr int list_rows_that_fit(bool band_showing) {
+    return (kContentHeight - kListTop - (band_showing ? kBandHeight : 0)) / kListPitch;
+}
+static_assert(list_rows_that_fit(false) == 6 && list_rows_that_fit(true) == 3,
+              "list geometry changed: recheck every list page");
+
+// Lines inside the band. Each band label is given exactly the font's own line
+// height: LONG_DOT needs a fixed height to clip a long message to one line,
+// but a height smaller than the line box cuts off every descender (the
+// 13px boxes on an 11px face drew "nothing" as "nothinq" and lost commas).
+inline int band_line_height(const lv_font_t* font) {
+    return lv_font_get_line_height(font);
+}
+inline int band_line_y(const lv_font_t* font, int line) {
+    const int lh = band_line_height(font);
+    int top = (kBandHeight - 2 * lh) / 2;
+    if (top < 1) {
+        top = 1;
+    }
+    return top + line * lh;
+}
+
+// The first row to draw so the cursor stays on screen, centred when it can be.
+constexpr int list_first_row(int cursor, int count, int visible) {
+    if (count <= visible) {
+        return 0;
+    }
+    int first = cursor - visible / 2;
+    if (first < 0) {
+        first = 0;
+    }
+    if (first > count - visible) {
+        first = count - visible;
+    }
+    return first;
+}
 
 struct ThemePalette {
     lv_color_t background;

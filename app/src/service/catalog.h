@@ -70,6 +70,9 @@ JobIds parse_job_ids(const std::string& json);
 // screen then shows the id alone rather than inventing a name for it.
 std::string parse_job_label(const std::string& json, std::size_t max_chars = 34);
 
+// The raw "source" of a job-state reply; empty when absent.
+std::string parse_job_source(const std::string& json);
+
 // The labelling rule on its own, so it can be tested without a JSON wrapper.
 std::string first_meaningful_line(const std::string& source, std::size_t max_chars = 34);
 

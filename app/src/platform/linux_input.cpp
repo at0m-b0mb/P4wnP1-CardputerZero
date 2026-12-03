@@ -183,66 +183,14 @@ void key_event_cb(lv_event_t* event) {
 }
 
 #if !USE_DESKTOP
+static_assert(keymap::kUp == LV_KEY_UP && keymap::kDown == LV_KEY_DOWN &&
+              keymap::kLeft == LV_KEY_LEFT && keymap::kRight == LV_KEY_RIGHT &&
+              keymap::kEsc == LV_KEY_ESC && keymap::kDel == LV_KEY_DEL &&
+              keymap::kEnter == LV_KEY_ENTER,
+              "keymap.h mirrors LVGL key codes");
+
 uint32_t map_evdev_key(uint16_t code) {
-    switch (code) {
-        case KEY_ESC:
-            return LV_KEY_ESC;
-        case KEY_LEFT:
-            return LV_KEY_LEFT;
-        case KEY_RIGHT:
-            return LV_KEY_RIGHT;
-        // Up/Down move the cursor on every list screen (Cable, Payloads,
-        // Loadouts, System). Without these the operator can see the rows but
-        // cannot move onto them.
-        case KEY_UP:
-            return LV_KEY_UP;
-        case KEY_DOWN:
-            return LV_KEY_DOWN;
-        // Enter confirms/deploys/runs and enters a page from the home row;
-        // Space toggles a USB function on the Cable screen. These are the two
-        // keys the on-screen hints name most, and both were being dropped.
-        case KEY_ENTER:
-        case KEY_KPENTER:
-            return LV_KEY_ENTER;
-        case KEY_SPACE:
-            return ' ';
-        // Tab walks to the next page (Status -> Cable -> Payloads -> ... and
-        // back). '\t' is LV_KEY_NEXT, which is exactly how the on-screen hints
-        // and the help popup already name it -- it was simply never delivered,
-        // so every page past Cable was unreachable on the device.
-        case KEY_TAB:
-            return '\t';
-        // Letters the screens act on: Y/N answer a confirm band, X stops or
-        // deletes, B pins a loadout to boot, Z/C step the home-row selection.
-        case KEY_Y:
-            return 'y';
-        case KEY_N:
-            return 'n';
-        case KEY_X:
-            return 'x';
-        case KEY_B:
-            return 'b';
-        case KEY_Z:
-            return 'z';
-        case KEY_C:
-            return 'c';
-        case KEY_4:
-            return '4';
-        case KEY_5:
-            return '5';
-        case KEY_6:
-            return '6';
-        case KEY_7:
-            return '7';
-        case KEY_8:
-            return '8';
-        case KEY_SYSRQ:
-            return kKeyPrintScreen;
-        case KEY_HELP:
-            return kKeyHelp;
-        default:
-            return 0;
-    }
+    return keymap::translate(code);
 }
 
 bool has_nav_keys(int fd) {

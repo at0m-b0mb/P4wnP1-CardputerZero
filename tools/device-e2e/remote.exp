@@ -1,0 +1,20 @@
+#!/usr/bin/expect -f
+# remote.exp ssh|sudo|push|pull ARGS...  -- password only from $SSHPASS
+set timeout 300
+set mode [lindex $argv 0]
+set dev $env(P4E2E_DEVICE)
+set pw $env(SSHPASS)
+set opts {-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR}
+switch $mode {
+    ssh  { eval spawn -noecho ssh $opts $dev [list [lindex $argv 1]] }
+    sudo { eval spawn -noecho ssh $opts -t $dev [list "sudo -S -p sudo-pw: [lindex $argv 1]"] }
+    push { eval spawn -noecho scp -q -r $opts [lrange $argv 1 end-1] $dev:[lindex $argv end] }
+    pull { eval spawn -noecho scp -q -r $opts $dev:[lindex $argv 1] [lindex $argv 2] }
+}
+expect {
+    -re "assword:" { send -- "$pw\r"; exp_continue }
+    "sudo-pw:"     { send -- "$pw\r"; exp_continue }
+    eof
+}
+catch wait result
+exit [lindex $result 3]

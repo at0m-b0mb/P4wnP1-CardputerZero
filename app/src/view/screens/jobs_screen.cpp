@@ -52,7 +52,7 @@ bool g_last_attempt_ok = false;
 std::int64_t g_last_ok_ms = 0;
 std::string g_message;
 
-constexpr int kRowPitch = 14;
+
 
 void age_text(char* buf, std::size_t n, int age_ms) {
     const int s = age_ms / 1000;
@@ -123,7 +123,7 @@ void JobsScreen::poll() {
             // One extra call per row, so only for rows that will be drawn.
             // A list of forty jobs must not cost forty round trips to render
             // five lines.
-            if (i < static_cast<std::size_t>(kJobRowsVisible)) {
+            if (i < static_cast<std::size_t>(view::list_rows_that_fit(false))) {
                 row.label = client.job_label(row.id);
             }
             rows.push_back(row);
@@ -250,9 +250,15 @@ void JobsScreen::render() {
     const lv_color_t id_colour = live ? p.text : p.text_disabled;
     const int count = static_cast<int>(g_rows.size());
 
-    for (int row = 0; row < kJobRowsVisible && row < count; ++row) {
+    // The band here is 24 px, not the list pages' 34: it carries one line.
+    constexpr int kJobBand = 24;
+    int visible = (kContentHeight - kListTop - (state != 0 ? kJobBand : 0)) / kListPitch;
+    if (count > visible) {
+        --visible;  // the last line says how many more there are
+    }
+    for (int row = 0; row < visible && row < count; ++row) {
         const Row& job = g_rows[static_cast<std::size_t>(row)];
-        const int y = 22 + row * kRowPitch;
+        const int y = kListTop + row * kListPitch;
 
         char id_text[16];
         std::snprintf(id_text, sizeof(id_text), "job %d", job.id);
@@ -276,14 +282,14 @@ void JobsScreen::render() {
         lv_obj_align(name, LV_ALIGN_TOP_LEFT, metric::kGutter + 52, y);
     }
 
-    if (count > kJobRowsVisible) {
+    if (count > visible) {
         char more[32];
-        std::snprintf(more, sizeof(more), "+%d more", count - kJobRowsVisible);
+        std::snprintf(more, sizeof(more), "+%d more", count - visible);
         auto* m = lv_label_create(content_);
         lv_label_set_text(m, more);
         lv_obj_set_style_text_font(m, face(f_note), 0);
         lv_obj_set_style_text_color(m, p.text_disabled, 0);
-        lv_obj_align(m, LV_ALIGN_TOP_LEFT, metric::kGutter, 22 + kJobRowsVisible * kRowPitch);
+        lv_obj_align(m, LV_ALIGN_TOP_LEFT, metric::kGutter, kListTop + visible * kListPitch);
     }
 
     // --- the band ----------------------------------------------------------
@@ -303,10 +309,9 @@ void JobsScreen::render() {
             break;
     }
 
-    constexpr int kBandHeight = 24;
     auto* band = lv_obj_create(content_);
     lv_obj_remove_style_all(band);
-    lv_obj_set_size(band, kScreenWidth, kBandHeight);
+    lv_obj_set_size(band, kScreenWidth, kJobBand);
     lv_obj_set_style_bg_color(band, p.surface, 0);
     lv_obj_set_style_bg_opa(band, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(band, p.border, 0);

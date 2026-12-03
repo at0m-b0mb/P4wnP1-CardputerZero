@@ -30,10 +30,11 @@ struct HelpRow {
 // At most five rows fit the panel; the page key and the shared keys live in
 // the footer rather than being repeated in every table.
 
-constexpr std::array<HelpRow, 4> kStatusRows = {{
+constexpr std::array<HelpRow, 5> kStatusRows = {{
     {"ARROWS", "Move the highlight"},
     {"ENTER", "Use the lit icon"},
     {"TAB", "Next page"},
+    {"H", "This help, on any page"},
     {"HOLD ESC", "Exit the app"},
 }};
 
@@ -48,7 +49,7 @@ constexpr std::array<HelpRow, 5> kCableRows = {{
 constexpr std::array<HelpRow, 4> kPayloadsRows = {{
     {"UP / DOWN", "Move the cursor"},
     {"ENTER", "Run it (asks first)"},
-    {"X", "Stop everything"},
+    {"S", "Stop everything"},
     {"Y / N", "Answer the question"},
 }};
 
@@ -56,12 +57,12 @@ constexpr std::array<HelpRow, 5> kLoadoutsRows = {{
     {"UP / DOWN", "Move the cursor"},
     {"ENTER", "Apply the loadout"},
     {"B", "Apply it at boot"},
-    {"X", "Delete it"},
+    {"DEL", "Delete it (asks first)"},
     {"Y / N", "Answer the question"},
 }};
 
 constexpr std::array<HelpRow, 2> kJobsRows = {{
-    {"X", "Stop everything"},
+    {"S", "Stop everything"},
     {"", "This page refreshes itself"},
 }};
 
@@ -185,7 +186,7 @@ void HelpPopup::build() {
     }
 
     footer_ = lv_label_create(panel_);
-    lv_label_set_text(footer_, "HELP / ESC  Close   PRSC  Screenshot");
+    lv_label_set_text(footer_, "Arrows are F Z X C, no Fn needed     H / ESC  close");
     lv_label_set_long_mode(footer_, LV_LABEL_LONG_CLIP);
     auto* footer_font = assets_.load_standard_font(10);
     lv_obj_set_style_text_font(footer_, footer_font ? footer_font : &lv_font_montserrat_10, 0);

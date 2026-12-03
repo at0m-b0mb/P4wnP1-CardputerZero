@@ -237,9 +237,17 @@ void CableScreen::render() {
             lv_obj_remove_style_all(hl);
             lv_obj_set_size(hl, kColumnWidth - 6, kRowPitch - 1);
             lv_obj_set_style_radius(hl, 2, 0);
-            lv_obj_set_style_bg_color(hl, p.button, 0);
-            lv_obj_set_style_bg_opa(hl, LV_OPA_COVER, 0);
+            // A brass-tinted bar with a brass edge: #1A1A1A on true black was
+            // a cursor nobody could see.
+            lv_obj_set_style_bg_color(hl, p.brass, 0);
+            lv_obj_set_style_bg_opa(hl, LV_OPA_20, 0);
+            lv_obj_set_style_border_color(hl, p.brass, 0);
+            lv_obj_set_style_border_width(hl, 2, 0);
+            lv_obj_set_style_border_side(hl, LV_BORDER_SIDE_LEFT, 0);
             lv_obj_align(hl, LV_ALIGN_TOP_LEFT, x - 3, y - 1);
+            // Beneath every label, or it clips the row above's descenders
+            // ("hidtest1.js" drew as "hidtest1.is").
+            lv_obj_move_background(hl);
         }
 
         auto* mark = lv_label_create(content_);
@@ -313,7 +321,6 @@ void CableScreen::render() {
     // Anything else is a moment that wants the operator's attention, so it is
     // an opaque band rather than text floating over the rows it would
     // otherwise collide with.
-    constexpr int kBandHeight = 34;
     auto* band = lv_obj_create(content_);
     lv_obj_remove_style_all(band);
     lv_obj_set_size(band, kScreenWidth, kBandHeight);
@@ -336,15 +343,15 @@ void CableScreen::render() {
     // Without it the label is content-sized, a long message wraps to a second
     // line, and that line prints straight through the key hints below -- which
     // is how "Apply airgap? ..." came out overlapping "Y yes  N cancel".
-    lv_obj_set_height(text, metric::kTextNote + 2);
-    lv_obj_align(text, LV_ALIGN_TOP_LEFT, metric::kGutter, 5);
+    lv_obj_set_height(text, band_line_height(face(f_note)));
+    lv_obj_align(text, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 0));
 
     if (deploy_state == 1) {
         auto* keys = lv_label_create(band);
         lv_label_set_text(keys, "Y deploy    N cancel");
         lv_obj_set_style_text_font(keys, face(f_note), 0);
         lv_obj_set_style_text_color(keys, p.text_secondary, 0);
-        lv_obj_align(keys, LV_ALIGN_TOP_LEFT, metric::kGutter, 19);
+        lv_obj_align(keys, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 1));
     }
 }
 
