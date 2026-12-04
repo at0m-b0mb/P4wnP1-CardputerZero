@@ -172,7 +172,7 @@ void StatusScreen::render() {
     const lv_color_t head_colour = live ? p.success
                                         : (fresh.state == service::Liveness::Lost ? p.error
                                                                                   : p.warning);
-    text_at(service::headline(fresh.state), face(f_note), head_colour, 2);
+    text_at(service::headline(fresh.state), face(f_note), head_colour, 0);
 
     // The age is the whole point: a figure with no timestamp invites the
     // reader to assume it is current.
@@ -190,9 +190,9 @@ void StatusScreen::render() {
         lv_label_set_text(where, stamp);
         lv_obj_set_style_text_font(where, face(f_note), 0);
         lv_obj_set_style_text_color(where, live ? p.text_disabled : head_colour, 0);
-        lv_obj_align(where, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 2);
+        lv_obj_align(where, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 0);
     }
-    rule_at(16);
+    rule_at(18);  // clear of the headline's descenders ("Service up")
 
     // When the reading is not current, every figure under it is last-known.
     // Dimming them is the difference between reporting and asserting.
@@ -237,7 +237,7 @@ void StatusScreen::render() {
     // service: the service does not say, and it is the first thing to check
     // when a payload "runs" and nothing types.
     const service::UsbLink link = service::read_usb_link();
-    row("Target", service::usb_link_summary(link),
+    row("Target", service::usb_link_action(link),
         link == service::UsbLink::Connected ? p.success : p.warning);
 
     row("Wi-Fi", g_snapshot.wifi_ok ? wifi.c_str() : "unavailable", shown(g_snapshot.wifi_ok));

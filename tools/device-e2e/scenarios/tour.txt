@@ -23,8 +23,20 @@ expect-change p2_cable_x p2_cable_down  Cable: Fn+down moves the cursor
 key f
 shot p2_cable_f
 expect-change p2_cable_down p2_cable_f  Cable: F (up arrow, no Fn) moves the cursor
+key enter
+shot p2_cable_enter
+expect-change p2_cable_f p2_cable_enter  Cable: Enter asks before deploying
+key n
+shot p2_cable_n
+expect-same p2_cable_f p2_cable_n  Cable: N cancels the deploy
 key tab
 shot p3_payloads
+key h
+shot help_payloads
+expect-change p3_payloads help_payloads  H opens help on Payloads
+key esc
+shot p3_payloads_back
+expect-same p3_payloads p3_payloads_back  ESC closes help and stays on Payloads
 key x
 shot p3_payloads_x
 expect-change p3_payloads p3_payloads_x  Payloads: X (down arrow, no Fn) moves the cursor
@@ -51,6 +63,12 @@ expect-change p4_loadouts_x p4_loadouts_del  Loadouts: Del asks before deleting
 key n
 shot p4_loadouts_n
 expect-same p4_loadouts_x p4_loadouts_n  Loadouts: N cancels the delete
+key enter
+shot p4_loadouts_enter
+expect-change p4_loadouts_n p4_loadouts_enter  Loadouts: Enter asks before applying
+key n
+shot p4_loadouts_enter_n
+expect-same p4_loadouts_n p4_loadouts_enter_n  Loadouts: N cancels the apply
 key tab
 shot p5_jobs
 key tab

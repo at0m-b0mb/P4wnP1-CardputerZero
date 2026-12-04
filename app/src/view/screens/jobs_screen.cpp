@@ -201,7 +201,7 @@ void JobsScreen::render() {
     lv_obj_set_style_text_color(caption,
                                 g_rows.empty() ? p.text_secondary
                                                : (live ? p.brass : p.text_disabled), 0);
-    lv_obj_align(caption, LV_ALIGN_TOP_LEFT, metric::kGutter, 3);
+    lv_obj_align(caption, LV_ALIGN_TOP_LEFT, metric::kGutter, 1);
 
     {
         // The age matters more here than anywhere: this is the screen you
@@ -230,7 +230,7 @@ void JobsScreen::render() {
     lv_obj_set_size(rule, kScreenWidth - (metric::kGutter * 2), metric::kHairline);
     lv_obj_set_style_bg_color(rule, p.border, 0);
     lv_obj_set_style_bg_opa(rule, LV_OPA_COVER, 0);
-    lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, 17);
+    lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, 19);
 
     // --- nothing running is a fine answer, said plainly --------------------
     if (g_rows.empty()) {

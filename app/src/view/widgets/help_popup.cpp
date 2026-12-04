@@ -46,11 +46,14 @@ constexpr std::array<HelpRow, 5> kCableRows = {{
     {"Y / N", "Answer the question"},
 }};
 
-constexpr std::array<HelpRow, 4> kPayloadsRows = {{
+// The last row is the one thing a payload needs that no key gives it: the
+// device must face the target. In Host mode a job "starts" and types nothing.
+constexpr std::array<HelpRow, 5> kPayloadsRows = {{
     {"UP / DOWN", "Move the cursor"},
     {"ENTER", "Run it (asks first)"},
     {"S", "Stop everything"},
     {"Y / N", "Answer the question"},
+    {"USB", "SLAVE switch, right USB-C"},
 }};
 
 constexpr std::array<HelpRow, 5> kLoadoutsRows = {{

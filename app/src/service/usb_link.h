@@ -29,4 +29,9 @@ const char* usb_link_summary(UsbLink link);
 // What the operator should do about it; empty when nothing is needed.
 const char* usb_link_advice(UsbLink link);
 
+// The Status row: the state when it is fine, the fix when it is not, short
+// enough for the value column. The HOST case was a dead end as a bare state:
+// "port is in HOST mode" told the operator nothing they could act on.
+const char* usb_link_action(UsbLink link);
+
 } // namespace service

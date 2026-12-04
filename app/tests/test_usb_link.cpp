@@ -31,6 +31,14 @@ int main() {
     expect(classify_usb_link("", false) == UsbLink::Unknown, "no UDC is unknown");
     expect(std::strlen(service::usb_link_advice(UsbLink::HostMode)) > 0, "HOST mode says what to do");
     expect(std::strlen(service::usb_link_advice(UsbLink::Connected)) == 0, "connected needs no advice");
+    // Slave mode only reaches the CM0 through the right-side USB-C. Advice
+    // that never names the port sent the operator back to the left one.
+    expect(std::strstr(service::usb_link_advice(UsbLink::HostMode), "RIGHT") != nullptr, "HOST advice names the right port");
+    expect(std::strstr(service::usb_link_advice(UsbLink::HostMode), "SLAVE") != nullptr, "...and the switch position");
+    expect(std::strstr(service::usb_link_advice(UsbLink::NoHost), "RIGHT") != nullptr, "no-computer advice names the port");
+    expect(std::strstr(service::usb_link_action(UsbLink::HostMode), "SLAVE") != nullptr, "the Status row says what to do");
+    expect(std::strlen(service::usb_link_action(UsbLink::HostMode)) <= 32, "...short enough for the value column");
+    expect(std::strlen(service::usb_link_advice(UsbLink::HostMode)) <= 56, "band advice fits one line");
 
     std::printf("\n%s\n", failures ? "USB LINK FAILURES" : "ALL USB LINK CHECKS PASS");
     return failures ? 1 : 0;

@@ -11,7 +11,7 @@
   <img alt="Target" src="https://img.shields.io/badge/target-CardputerZero%20%C2%B7%20aarch64-1A1713">
   <img alt="Package" src="https://img.shields.io/badge/package-p4wnp1--panel.deb-1A1713">
   <img alt="Tests" src="https://img.shields.io/badge/host%20suites-9%20passing-2E6F4E">
-  <img alt="Hardware" src="https://img.shields.io/badge/on%20hardware-not%20yet%20verified-9B2C2C">
+  <img alt="Hardware" src="https://img.shields.io/badge/on%20device-panel%20runs%20%C2%B7%20USB%20enumerates-8A6A1F">
 </p>
 
 An on-device panel for [P4wnP1 A.L.O.A.](https://github.com/at0m-b0mb/P4wnP1_aloa) running on
@@ -43,13 +43,38 @@ so there is something on screen other than *No service*.
 Take the package from [the latest release](https://github.com/at0m-b0mb/P4wnP1-CardputerZero/releases/latest):
 
 ```bash
-sudo apt install ./P4wnP1_0.5.0_rev1_arm64.deb
+sudo apt install ./P4wnP1_0.6.9_rev1_arm64.deb
 ```
 
 It appears in APPLaunch as **P4wnP1**. `apt remove` leaves the device as it was found; `apt
-purge` additionally removes `/etc/p4wnp1_panel.conf`. The current release is a
-**pre-release**, because it has not yet run on a CardputerZero — see
-[Not yet verified on hardware](#not-yet-verified-on-hardware).
+purge` additionally removes `/etc/p4wnp1_panel.conf`. It is still a **pre-release**: the
+panel runs on the device and the USB gadget enumerates on an attached host, but a host
+actually *executing* a typed payload has not been captured yet — see
+[Hardware status](#hardware-status).
+
+## Connect it to a computer
+
+**Nothing types until the CardputerZero is the device on the cable, not the host.** It has one
+USB controller, and a physical switch decides which way it faces:
+
+| Switch (left side of the device) | The CardputerZero is | Use this port | Also working |
+|---|---|---|---|
+| **Host** (the green light stays on) | a computer: the internal hub, left USB-A, left USB-C, Ethernet and HAT USB are live | — | everything |
+| **Slave** | a USB device: P4wnP1's keyboard, mouse and network appear on the target | the **right-side USB-C** | Wi-Fi, screen, keyboard, microSD |
+
+1. Slide the switch on the left side to **Slave**.
+2. Plug the target computer into the **right-side USB-C**, with a **data** cable. Many USB-C
+   cables that come with chargers carry power only. The right port also charges the
+   CardputerZero.
+3. On **Status**, *Target* should read **computer connected**. Until it does, it says what is
+   wrong instead: *switch to SLAVE, use right USB-C* or *plug target into right USB-C*.
+4. Only then run a payload. On macOS the first connection opens *Keyboard Setup Assistant*;
+   close it.
+
+In Host mode the computer you plugged into the left USB-C shows up as a device *on the
+CardputerZero's* hub, which is why a payload can "start" and type nothing. The panel warns
+before and after running one when no computer is attached. SSH and the web console keep
+working in either position, because Wi-Fi is not on the USB bus.
 
 ## Six screens
 
@@ -185,21 +210,32 @@ tree, **the whole git history**, the commit identities and any built `.deb`, and
 byte count it read, because a scan that matched nothing and a scan that read nothing look the
 same otherwise.
 
-## Not yet verified on hardware
+## Hardware status
 
-The CardputerZero has not arrived. These are reasoned from the sources and are **not**
-measured:
+The CardputerZero is here and the panel has been exercised on it.
 
-- that dwc2 enters device mode, and what the physical Host/Slave switch does in software
+**Confirmed on the device:**
+
+- it boots arm64 and the panel runs from APPLaunch
+- the on-device UI is checked by an input-and-framebuffer harness, not by eye — keys are
+  injected and the screen is pixel-diffed (see `tools/device-e2e`)
+- dwc2 enters **device mode** with the physical switch on **Slave**, and the USB gadget
+  **enumerates** on an attached host off the **right-side USB-C**: the host brings up the
+  gadget's RNDIS/CDC-ECM network interface and takes a DHCP lease (`172.16.0.2`, device at
+  `172.16.0.1`), so the host can reach the device directly over the cable
+
+**Still open:**
+
+- a host actually *executing* a typed payload — the gadget enumerates and HID is composed,
+  but end-to-end keystroke delivery into a host application has not been captured yet
 - the endpoint budget — 7 is the Pi Zero W figure and the CM0 may differ, so the panel shows
-  it as the budget it is assuming
-- what gadget mode costs: USB-A and wired Ethernet are expected to drop while Wi-Fi survives,
-  because all three hang off one controller
-- the first arm64 boot this codebase has ever had
+  it as the budget it is assuming, not a measured ceiling
+- what gadget mode costs the other buses: USB-A and wired Ethernet are expected to drop while
+  Wi-Fi survives, because all three hang off one controller
 
-[HARDWARE.md](HARDWARE.md) is the bring-up checklist for the day it arrives: ordered so that
-nothing destructive happens until a dry run has said what it would do, with the expected
-output at each step and a table to fill in that retires this section.
+[HARDWARE.md](HARDWARE.md) is the bring-up checklist: ordered so that nothing destructive
+happens until a dry run has said what it would do, with the expected output at each step and
+a table to fill in as each line is retired.
 
 [PLAN.md](PLAN.md) splits the remaining work into what can be finished without the device and
 what cannot.

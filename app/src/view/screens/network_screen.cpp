@@ -346,7 +346,7 @@ void NetworkScreen::render() {
         lv_obj_set_style_text_color(mode, head_tone, 0);
         lv_obj_set_width(mode, 200);
         lv_label_set_long_mode(mode, LV_LABEL_LONG_DOT);
-        lv_obj_align(mode, LV_ALIGN_TOP_LEFT, metric::kGutter, 3);
+        lv_obj_align(mode, LV_ALIGN_TOP_LEFT, metric::kGutter, 1);
 
         if (g_listed_ok && !g_templates.empty()) {
             char s[40];
@@ -365,7 +365,7 @@ void NetworkScreen::render() {
         lv_obj_set_size(rule, kScreenWidth - (metric::kGutter * 2), metric::kHairline);
         lv_obj_set_style_bg_color(rule, p.border, 0);
         lv_obj_set_style_bg_opa(rule, LV_OPA_COVER, 0);
-        lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, 17);
+        lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, 19);
     }
 
     if (g_templates.empty()) {

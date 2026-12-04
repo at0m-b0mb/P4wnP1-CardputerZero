@@ -172,7 +172,7 @@ void PayloadsScreen::render() {
     lv_label_set_text(caption, head);
     lv_obj_set_style_text_font(caption, face(f_label), 0);
     lv_obj_set_style_text_color(caption, p.text_secondary, 0);
-    lv_obj_align(caption, LV_ALIGN_TOP_LEFT, metric::kGutter, 3);
+    lv_obj_align(caption, LV_ALIGN_TOP_LEFT, metric::kGutter, 1);
 
     // Top right: whether anything can receive a payload, then what is
     // already running. A missing computer outranks a running count, because
@@ -203,7 +203,7 @@ void PayloadsScreen::render() {
     lv_obj_set_size(rule, kScreenWidth - (metric::kGutter * 2), metric::kHairline);
     lv_obj_set_style_bg_color(rule, p.border, 0);
     lv_obj_set_style_bg_opa(rule, LV_OPA_COVER, 0);
-    lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, 17);
+    lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, 19);
 
     // --- the list, scrolled to keep the cursor in view ---------------------
     const int visible = list_rows_that_fit(state != 0);

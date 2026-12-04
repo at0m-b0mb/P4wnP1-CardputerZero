@@ -87,9 +87,13 @@ void deploy_selected(viewmodel::BaseViewModel& view_model) {
             service::netcustody::reconcile_now(service::netcustody::system_effects(), armed);
         g_custody_note.clear();
         if (!custody.ok) {
-            g_custody_note = custody.needs_root
-                                 ? "Deployed, but NetworkManager needs root to pause."
-                                 : "Deployed. Networking untouched: " + custody.error;
+            // Short and in the operator's terms. The path and errno belong in
+            // a log: on screen "Deployed. Networking untouched: could not
+            // record the borrow at /run/..." was cut off mid-path and read as
+            // a failure, when the deploy had worked and Wi-Fi was simply left
+            // running -- which is what keeps SSH and the web console up.
+            (void)custody.needs_root;
+            g_custody_note = "Deployed. Wi-Fi left running, as it was.";
         }
         else if (custody.changed) {
             g_custody_note = armed ? "NetworkManager paused while this gadget is up."
@@ -176,11 +180,23 @@ void CableScreen::render() {
     };
 
     // --- the meter ---------------------------------------------------------
+    // With the confirm band up there are 74px above it, and the normal layout
+    // needs 91: the band covered half of row two and all of row three, so the
+    // operator was asked "Deploy?" without seeing what. Pack the meter tighter
+    // instead, keeping every row in view.
+    const bool band_up = view_model().deploy_state() != 0;
+    const int caption_y = band_up ? 1 : 6;
+    const int meter_y   = band_up ? 18 : 24;
+    const int meter_h   = band_up ? 5 : 7;
+    const int rule_y    = band_up ? 26 : 38;
+    const int rows_y    = band_up ? 28 : 46;
+    static_assert(28 + 3 * kRowPitch <= kContentHeight - kBandHeight,
+                  "the packed grid must end above the band");
     auto* caption = lv_label_create(content_);
     lv_label_set_text(caption, "USB endpoints");
     lv_obj_set_style_text_font(caption, face(f_label), 0);
     lv_obj_set_style_text_color(caption, p.text_secondary, 0);
-    lv_obj_align(caption, LV_ALIGN_TOP_LEFT, metric::kGutter, 6);
+    lv_obj_align(caption, LV_ALIGN_TOP_LEFT, metric::kGutter, caption_y);
 
     char tally[24];
     std::snprintf(tally, sizeof(tally), "%d of %d", used, kEndpointBudget);
@@ -188,7 +204,7 @@ void CableScreen::render() {
     lv_label_set_text(count, tally);
     lv_obj_set_style_text_font(count, face(f_value), 0);
     lv_obj_set_style_text_color(count, over ? p.error : p.text, 0);
-    lv_obj_align(count, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 6);
+    lv_obj_align(count, LV_ALIGN_TOP_RIGHT, -metric::kGutter, caption_y);
 
     // One segment per endpoint. A spent endpoint is filled and a free one is
     // an outline, so the shape carries the reading and colour is not doing the
@@ -199,9 +215,9 @@ void CableScreen::render() {
     for (int i = 0; i < kEndpointBudget; ++i) {
         auto* seg = lv_obj_create(content_);
         lv_obj_remove_style_all(seg);
-        lv_obj_set_size(seg, seg_w, 7);
+        lv_obj_set_size(seg, seg_w, meter_h);
         lv_obj_set_style_radius(seg, 1, 0);
-        lv_obj_align(seg, LV_ALIGN_TOP_LEFT, metric::kGutter + i * (seg_w + kSegGap), 24);
+        lv_obj_align(seg, LV_ALIGN_TOP_LEFT, metric::kGutter + i * (seg_w + kSegGap), meter_y);
         if (i < used) {
             lv_obj_set_style_bg_color(seg, over ? p.error : p.shine, 0);
             lv_obj_set_style_bg_opa(seg, LV_OPA_COVER, 0);
@@ -218,7 +234,7 @@ void CableScreen::render() {
     lv_obj_set_size(rule, track, metric::kHairline);
     lv_obj_set_style_bg_color(rule, p.border, 0);
     lv_obj_set_style_bg_opa(rule, LV_OPA_COVER, 0);
-    lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, 38);
+    lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, rule_y);
 
     // --- the functions, two columns ----------------------------------------
     for (int i = 0; i < kGadgetRows; ++i) {
@@ -228,7 +244,7 @@ void CableScreen::render() {
         const int col = i / 3;
         const int row = i % 3;
         const int x = metric::kGutter + col * kColumnWidth;
-        const int y = 46 + row * kRowPitch;
+        const int y = rows_y + row * kRowPitch;
 
         // The cursor is a filled bar behind the row rather than a different
         // text colour, so it stays legible whatever state the row is in.

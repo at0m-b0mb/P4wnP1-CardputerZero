@@ -64,7 +64,7 @@ const char* usb_link_summary(UsbLink link) {
     switch (link) {
         case UsbLink::Connected: return "computer connected";
         case UsbLink::NoHost:    return "no computer connected";
-        case UsbLink::HostMode:  return "port is in HOST mode";
+        case UsbLink::HostMode:  return "USB switch on HOST";
         case UsbLink::Unknown:
         default:                 return "unknown";
     }
@@ -73,14 +73,26 @@ const char* usb_link_summary(UsbLink link) {
 const char* usb_link_advice(UsbLink link) {
     switch (link) {
         case UsbLink::NoHost:
-            return "Plug the USB-C into the target computer.";
+            // Only the RIGHT-side USB-C reaches the CM0 in Slave mode; the
+            // left one hangs off the internal hub (M5Stack CardputerZero docs).
+            return "Plug the target into the RIGHT USB-C (a data cable).";
         case UsbLink::HostMode:
-            return "Slide the USB switch off HOST, then plug into the target.";
+            return "Left-side switch to SLAVE, cable in the RIGHT USB-C.";
         case UsbLink::Unknown:
             return "This board has no USB device controller to check.";
         case UsbLink::Connected:
         default:
             return "";
+    }
+}
+
+const char* usb_link_action(UsbLink link) {
+    switch (link) {
+        case UsbLink::Connected: return "computer connected";
+        case UsbLink::NoHost:    return "plug target into right USB-C";
+        case UsbLink::HostMode:  return "switch to SLAVE, use right USB-C";
+        case UsbLink::Unknown:
+        default:                 return "unknown";
     }
 }
 
