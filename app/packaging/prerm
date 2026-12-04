@@ -12,6 +12,11 @@ set -e
 
 case "$1" in
     remove|deconfigure|upgrade)
+        # Stop and disable the token/creds handoff unit. Left enabled it would
+        # keep trying to mirror a token for a panel that is going away.
+        if [ -d /run/systemd/system ]; then
+            systemctl disable --now p4wnp1_panel-handoff.path >/dev/null 2>&1 || true
+        fi
         if [ -x /usr/bin/p4wnp1_panel ]; then
             # Never fail the removal over this. A package that cannot be
             # removed is a worse problem than a service left stopped, and the

@@ -43,7 +43,7 @@ so there is something on screen other than *No service*.
 Take the package from [the latest release](https://github.com/at0m-b0mb/P4wnP1-CardputerZero/releases/latest):
 
 ```bash
-sudo apt install ./P4wnP1_0.6.11_rev1_arm64.deb
+sudo apt install ./P4wnP1_0.7.0_rev1_arm64.deb
 ```
 
 It appears in APPLaunch as **P4wnP1**. `apt remove` leaves the device as it was found; `apt

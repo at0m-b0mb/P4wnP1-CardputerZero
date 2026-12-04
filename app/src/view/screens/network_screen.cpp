@@ -8,6 +8,7 @@
 
 #include "asset_manager.h"
 #include "bindings.h"
+#include "qr.h"
 #include "rpc_client.h"
 #include "theme.h"
 #include "token_source.h"
@@ -46,27 +47,8 @@ std::string g_message;
 // operator knows where to go once their phone has joined.
 constexpr const char* kWebConsoleUrl = "http://172.24.0.1:8000";
 
-// WPA format Android and iOS both scan natively.
-//
-//   WIFI:T:WPA;S:<ssid>;P:<psk>;;
-//
-// SSIDs and PSKs can contain chars (\, ;, ,, :, ") that must be escaped per
-// the ZXing spec that defined this format. Nothing fancy: a single-pass
-// backslash escape.
-std::string wpa_qr_payload(const std::string& ssid, const std::string& psk) {
-    auto escape = [](const std::string& in) {
-        std::string out;
-        out.reserve(in.size() + 4);
-        for (char c : in) {
-            if (c == '\\' || c == ';' || c == ',' || c == ':' || c == '"') {
-                out.push_back('\\');
-            }
-            out.push_back(c);
-        }
-        return out;
-    };
-    return "WIFI:T:WPA;S:" + escape(ssid) + ";P:" + escape(psk) + ";;";
-}
+// The WPA join payload and the QR widget now live in view::qr, shared with the
+// first-run onboarding so the two cannot drift.
 
 void refresh(service::RpcClient& client) {
     g_info = client.fetch_wifi_info();
@@ -247,29 +229,10 @@ void NetworkScreen::render() {
         // web console. The QR carries the Wi-Fi join (WPA format, native
         // scanner support on both platforms); the text next to it is the
         // creds and the URL to visit once joined.
-        const std::string payload = wpa_qr_payload(g_info.ap_ssid, g_info.ap_psk);
+        const std::string payload = view::wifi_qr_payload(g_info.ap_ssid, g_info.ap_psk);
         constexpr int kQrSize = 110;
-#if LV_USE_QRCODE
-        auto* qr = lv_qrcode_create(content_);
-        lv_qrcode_set_size(qr, kQrSize);
-        lv_qrcode_set_dark_color(qr, lv_color_black());
-        lv_qrcode_set_light_color(qr, lv_color_white());
-        lv_qrcode_update(qr, payload.c_str(), static_cast<uint32_t>(payload.size()));
-        // White padding around the dark modules so phone scanners find the
-        // quiet zone even on dark theme. The widget itself does not add it.
-        lv_obj_set_style_bg_color(qr, lv_color_white(), 0);
-        lv_obj_set_style_bg_opa(qr, LV_OPA_COVER, 0);
-        lv_obj_set_style_pad_all(qr, 4, 0);
+        lv_obj_t* qr = view::make_qr(content_, payload, kQrSize);
         lv_obj_align(qr, LV_ALIGN_TOP_LEFT, metric::kGutter, 4);
-#else
-        // LVGL built without the QR widget. Fall back to the URL as text so
-        // the join info is still usable.
-        auto* fallback = lv_label_create(content_);
-        lv_label_set_text(fallback, "(QR disabled in this build)");
-        lv_obj_set_style_text_font(fallback, face(f_note), 0);
-        lv_obj_set_style_text_color(fallback, p.text_disabled, 0);
-        lv_obj_align(fallback, LV_ALIGN_TOP_LEFT, metric::kGutter, 20);
-#endif
 
         // Right-side text column -------------------------------------------
         const int x_text = metric::kGutter + kQrSize + 12;

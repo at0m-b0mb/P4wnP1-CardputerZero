@@ -1,0 +1,24 @@
+#!/bin/sh
+# Enable the token + first-run credential handoff.
+#
+# The path unit watches the engine's token and fires the oneshot that mirrors it
+# to the panel user (the durable fix for "No service" after a reboot) and hands
+# the first-boot credentials down for the setup walkthrough. enable --now starts
+# it immediately; because the path unit triggers its service once at start when
+# the token already exists, a token present at install time is synced right away.
+#
+# Never fail the install over this: a device whose handoff did not enable still
+# runs the panel, and the next boot enables and fires it anyway.
+set -e
+
+case "$1" in
+  configure)
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+        systemctl enable --now p4wnp1_panel-handoff.path >/dev/null 2>&1 || true
+    fi
+    ;;
+esac
+
+#DEBHELPER#
+exit 0

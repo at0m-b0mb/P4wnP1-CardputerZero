@@ -28,6 +28,18 @@ if(APP_INSTALL_SYSTEMD_SERVICE)
         "${APP_GENERATED_DIR}/${PROJECT_NAME}.service"
         @ONLY
     )
+    # The handoff path+oneshot: mirror the engine token to the panel user and
+    # hand the first-run credentials down. One mechanism, both jobs.
+    configure_file(
+        "${CMAKE_CURRENT_LIST_DIR}/templates/panel-handoff.service.in"
+        "${APP_GENERATED_DIR}/${PROJECT_NAME}-handoff.service"
+        @ONLY
+    )
+    configure_file(
+        "${CMAKE_CURRENT_LIST_DIR}/templates/panel-handoff.path.in"
+        "${APP_GENERATED_DIR}/${PROJECT_NAME}-handoff.path"
+        @ONLY
+    )
 endif()
 
 install(TARGETS ${PROJECT_NAME}
@@ -63,6 +75,17 @@ install(FILES "${APP_GENERATED_DIR}/${PROJECT_NAME}.desktop"
 if(APP_INSTALL_SYSTEMD_SERVICE)
     install(FILES "${APP_GENERATED_DIR}/${PROJECT_NAME}.service"
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/systemd/system"
+    )
+    install(FILES
+        "${APP_GENERATED_DIR}/${PROJECT_NAME}-handoff.service"
+        "${APP_GENERATED_DIR}/${PROJECT_NAME}-handoff.path"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/systemd/system"
+    )
+    # The root helper the handoff units run. /usr/libexec/<project>/handoff,
+    # matching the ExecStart in the generated service unit.
+    install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/handoff.sh"
+        DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/${PROJECT_NAME}"
+        RENAME "handoff"
     )
 endif()
 
@@ -166,6 +189,7 @@ configure_file(
 # which is the gap 0.3.1 had to correct in the README.
 set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA
     "${APP_GENERATED_DIR}/conffiles"
+    "${CMAKE_CURRENT_SOURCE_DIR}/packaging/postinst"
     "${CMAKE_CURRENT_SOURCE_DIR}/packaging/prerm"
     "${CMAKE_CURRENT_SOURCE_DIR}/packaging/postrm")
 

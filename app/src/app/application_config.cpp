@@ -10,6 +10,7 @@
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <utility>
 #include <vector>
 
 namespace app {
@@ -96,6 +97,12 @@ bool load_application_config(const std::string& path,
                 return false;
             }
         }
+        else if (section == "application" && key == "setup_shown") {
+            if (!parse_bool(line.substr(separator + 1), config.setup_shown)) {
+                error = "invalid setup_shown value at line " + std::to_string(line_number);
+                return false;
+            }
+        }
     }
 
     return true;
@@ -124,43 +131,81 @@ bool save_application_config(const std::string& path,
         lines.push_back(line);
     }
 
+    // Every key this function owns in the [application] section, in a stable
+    // order. Existing lines for these keys are replaced in place; any that the
+    // file does not already carry are appended to the section. Lines for other
+    // keys, comments and blank lines are preserved untouched, so a config a
+    // human edited by hand keeps its shape.
+    const std::vector<std::pair<std::string, std::string>> managed = {
+        {"dark_mode", config.dark_mode ? "yes" : "no"},
+        {"setup_shown", config.setup_shown ? "yes" : "no"},
+    };
+    std::vector<bool> written(managed.size(), false);
+
+    const auto managed_index = [&](const std::string& current_line) -> int {
+        for (std::size_t i = 0; i < managed.size(); ++i) {
+            if (is_key(current_line, managed[i].first)) {
+                return static_cast<int>(i);
+            }
+        }
+        return -1;
+    };
+    const auto append_unwritten = [&](std::vector<std::string>& out) {
+        for (std::size_t i = 0; i < managed.size(); ++i) {
+            if (!written[i]) {
+                out.push_back(managed[i].first + "=" + managed[i].second);
+                written[i] = true;
+            }
+        }
+    };
+
     std::vector<std::string> updated;
     bool in_application_section = false;
     bool found_application_section = false;
-    bool wrote_dark_mode = false;
-    const std::string dark_mode_line = config.dark_mode ? "dark_mode=yes" : "dark_mode=no";
 
     for (const auto& current_line : lines) {
         const auto normalized = trim(current_line);
         const bool section_header = normalized.size() >= 2 && normalized.front() == '[' &&
                                     normalized.back() == ']';
         if (section_header) {
-            if (in_application_section && !wrote_dark_mode) {
-                updated.push_back(dark_mode_line);
-                wrote_dark_mode = true;
+            // Leaving the application section: flush any keys it did not carry
+            // so they land inside the section rather than after a later one.
+            if (in_application_section) {
+                append_unwritten(updated);
             }
             in_application_section = is_section(current_line, "application");
             found_application_section = found_application_section || in_application_section;
         }
 
-        if (in_application_section && is_key(current_line, "dark_mode")) {
-            if (!wrote_dark_mode) {
-                updated.push_back(dark_mode_line);
-                wrote_dark_mode = true;
+        if (in_application_section) {
+            const int idx = managed_index(current_line);
+            if (idx >= 0) {
+                if (!written[idx]) {
+                    updated.push_back(managed[idx].first + "=" + managed[idx].second);
+                    written[idx] = true;
+                }
+                continue;  // drop the old line (and any duplicates)
             }
-            continue;
         }
         updated.push_back(current_line);
     }
 
-    if (!wrote_dark_mode) {
+    // The application section was the last one in the file (or the only one):
+    // its missing keys are appended at the end.
+    if (in_application_section) {
+        append_unwritten(updated);
+    }
+
+    const bool all_written = std::all_of(written.begin(), written.end(),
+                                         [](bool value) { return value; });
+    if (!all_written) {
         if (!updated.empty() && !updated.back().empty()) {
             updated.emplace_back();
         }
         if (!found_application_section) {
             updated.emplace_back("[application]");
         }
-        updated.push_back(dark_mode_line);
+        append_unwritten(updated);
     }
 
     std::ofstream output(path, std::ios::trunc);

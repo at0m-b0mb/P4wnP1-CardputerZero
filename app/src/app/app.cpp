@@ -10,8 +10,10 @@
 
 #include "application_config.h"
 #include "asset_manager.h"
+#include "creds_source.h"
 #include "help_popup.h"
 #include "logger.h"
+#include "onboarding.h"
 #include "linux_input.h"
 #include "screenshot_service.h"
 #include "screen_manager.h"
@@ -105,9 +107,13 @@ void persist_dark_mode_observer(lv_observer_t* observer, lv_subject_t* subject) 
     }
     persistence->last_dark_mode = dark_mode;
 
+    // Load-modify-save: both keys in [application] are rewritten from this
+    // struct, so read the current file first to carry setup_shown through
+    // rather than resetting it to its default on every theme toggle.
     ApplicationConfig config;
-    config.dark_mode = dark_mode;
     std::string error;
+    load_application_config(persistence->config_path, config, error);
+    config.dark_mode = dark_mode;
     if (save_application_config(persistence->config_path, config, error)) {
         LOG_INFO("saved config: {} (dark_mode={})",
                  persistence->config_path,
@@ -122,11 +128,21 @@ public:
     ShortcutController(viewmodel::BaseViewModel& view_model, AssetManager& assets)
         : view_model_(view_model),
           toast_(std::make_unique<view::widgets::Toast>(lv_layer_top(), view_model, assets)),
-          help_popup_(std::make_unique<view::widgets::HelpPopup>(lv_layer_top(), view_model, assets)) {
+          help_popup_(std::make_unique<view::widgets::HelpPopup>(lv_layer_top(), view_model, assets)),
+          onboarding_(std::make_unique<view::widgets::Onboarding>(lv_layer_top(), view_model, assets)) {
         toast_->build();
         help_popup_->build();
+        onboarding_->build();
         platform::set_global_key_listener(global_key_listener, this);
         platform::set_key_release_listener(key_release_listener, this);
+    }
+
+    void set_onboarding_finish(view::widgets::Onboarding::FinishFn on_finish) {
+        onboarding_->set_on_finish(std::move(on_finish));
+    }
+
+    void show_onboarding() {
+        onboarding_->show();
     }
 
     ~ShortcutController() {
@@ -154,6 +170,17 @@ private:
                                  view::widgets::ToastTone::Error,
                                  3200);
                 }
+            }
+            return true;
+        }
+
+        // First-run walkthrough owns the keyboard while it is up: steps advance
+        // on arrows/Enter, Esc skips. Everything else (help, Tab, page keys) is
+        // swallowed so a stray key cannot drive the screen behind it. Placed
+        // after the screenshot key so a step can still be captured.
+        if (onboarding_->visible()) {
+            if (!long_pressed) {
+                return onboarding_->handle_key(key);
             }
             return true;
         }
@@ -526,6 +553,7 @@ private:
     viewmodel::BaseViewModel& view_model_;
     std::unique_ptr<view::widgets::Toast> toast_;
     std::unique_ptr<view::widgets::HelpPopup> help_popup_;
+    std::unique_ptr<view::widgets::Onboarding> onboarding_;
     uint32_t exit_key_pressed_{0};
     bool exit_armed_{false};
 };
@@ -673,6 +701,30 @@ int Application::run() {
     ScreenManager screen_manager(view_model, assets);
     screen_manager.start();
     ShortcutController shortcuts(view_model, assets);
+
+    // First-run setup: on finish, persist the "shown" flag (load-modify-save so
+    // dark_mode survives) and, only when the walkthrough was completed rather
+    // than skipped, acknowledge the credential handoff so the root helper clears
+    // the one-time copy. Skipping leaves the creds in place for a later open.
+    shortcuts.set_onboarding_finish([user_config_path](bool acknowledged) {
+        ApplicationConfig cfg;
+        std::string error;
+        load_application_config(user_config_path, cfg, error);
+        cfg.setup_shown = true;
+        if (!save_application_config(user_config_path, cfg, error)) {
+            LOG_WARN("failed to persist setup_shown to {}: {}", user_config_path, error);
+        }
+        if (acknowledged) {
+            std::string ack_error;
+            if (!service::acknowledge_firstrun(&ack_error)) {
+                LOG_WARN("first-run acknowledgement: {}", ack_error);
+            }
+        }
+    });
+    if (!config.setup_shown) {
+        LOG_INFO("first run: showing the setup walkthrough");
+        shortcuts.show_onboarding();
+    }
 
     DarkModePersistence dark_mode_persistence{user_config_path, view_model.is_dark_mode()};
     auto* dark_mode_observer = lv_subject_add_observer(view_model.dark_mode_subject(),
