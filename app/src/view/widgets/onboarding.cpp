@@ -212,15 +212,25 @@ void Onboarding::render_step() {
         return l;
     };
 
+    // Place a following paragraph just under `above`, using its ACTUAL rendered
+    // height rather than a hardcoded offset -- the standard font loaded on the
+    // device has a taller line box than the desktop fallback, so a fixed y that
+    // looked right in the sim overlapped the last wrapped line on real hardware.
+    const auto stacked_y = [](lv_obj_t* above) -> int {
+        lv_obj_update_layout(above);
+        return lv_obj_get_y(above) + lv_obj_get_height(above) + 8;
+    };
+
     switch (step_) {
         case 0: {
             lv_label_set_text(title_, "Welcome");
-            wrapped("P4wnP1 turns this device into a USB and network tool. "
-                    "This quick tour shows the screens, then gets you connected.",
-                    face(f_body), p.text, 0);
-            wrapped("Tab moves between pages, arrows move within one, Enter "
-                    "selects, Esc goes back, and H opens help on any page.",
-                    face(f_small), p.text_secondary, 44);
+            auto* lead = wrapped(
+                "P4wnP1 turns this device into a USB and network tool. "
+                "This quick tour shows the screens, then gets you connected.",
+                face(f_body), p.text, 0);
+            wrapped("Tab switches pages, arrows move within one. Enter "
+                    "selects, Esc goes back, H opens help.",
+                    face(f_small), p.text_secondary, stacked_y(lead));
             lv_label_set_text(footer_, "Enter  Next >        Esc  Skip tour");
             break;
         }
@@ -247,20 +257,26 @@ void Onboarding::render_step() {
         case 2: {
             lv_label_set_text(title_, "Connect");
 
-            // Prefer the one-time handoff values; fall back to the live Wi-Fi
-            // state so this step still works after the creds were cleared.
-            std::string ssid = creds_.wifi_ssid;
-            std::string psk = creds_.wifi_psk;
-            if (psk.empty()) {
+            // The engine's live AP config is the source of truth for what the
+            // device actually broadcasts, so the QR always matches the real
+            // hotspot. The one-time handoff is only a fallback for when the RPC
+            // is unavailable (e.g. the token has not synced yet). Using the
+            // handoff's own wifi_ssid here would advertise the per-device name
+            // from initial.conf, which the engine does not broadcast.
+            std::string ssid;
+            std::string psk;
+            {
                 service::RpcClient client(api_base(), service::default_token_path());
                 client.set_timeout_ms(1200);
                 const service::RpcClient::WifiInfo wifi = client.fetch_wifi_info();
-                if (wifi.ok) {
-                    if (ssid.empty()) {
-                        ssid = wifi.ap_ssid;
-                    }
+                if (wifi.ok && !wifi.ap_psk.empty()) {
+                    ssid = wifi.ap_ssid;
                     psk = wifi.ap_psk;
                 }
+            }
+            if (psk.empty()) {
+                ssid = creds_.wifi_ssid;
+                psk = creds_.wifi_psk;
             }
 
             const int text_x = 96;
@@ -311,13 +327,14 @@ void Onboarding::render_step() {
         default: {
             lv_label_set_text(title_, "All set");
             if (!creds_.web_pass.empty()) {
-                wrapped("Written the admin password down? It is shown only once. "
-                        "Enter finishes setup and clears that one-time copy from "
-                        "the device.",
-                        face(f_body), p.text, 0);
+                auto* lead = wrapped(
+                    "Written the admin password down? It is shown only once. "
+                    "Enter finishes setup and clears that one-time copy from "
+                    "the device.",
+                    face(f_body), p.text, 0);
                 wrapped("The Wi-Fi key stays recoverable on the Network page; the "
                         "admin password does not.",
-                        face(f_small), p.text_secondary, 48);
+                        face(f_small), p.text_secondary, stacked_y(lead));
             }
             else {
                 wrapped("You are ready to go. Press Enter to finish; open Help "
