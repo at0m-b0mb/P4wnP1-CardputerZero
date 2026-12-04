@@ -207,12 +207,19 @@ void StatusScreen::render() {
         lv_obj_set_style_text_color(k, p.text_secondary, 0);
         lv_obj_align(k, LV_ALIGN_TOP_LEFT, metric::kGutter, y);
 
+        // Order matters: width and long-mode must be set BEFORE the text, or
+        // LVGL computes the ellipsis against the content width (not the column
+        // width) and the value wraps onto the next row instead of being dotted.
+        // That wrap was the "RNDIS net, CDC ECM" bleeding onto the Target line.
+        // The explicit one-line height is the belt-and-suspenders: a value can
+        // never grow a second line, whatever the text.
         auto* v = lv_label_create(content_);
-        lv_label_set_text(v, value);
         lv_obj_set_style_text_font(v, face(f_value), 0);
         lv_obj_set_style_text_color(v, colour, 0);
         lv_obj_set_width(v, kScreenWidth - metric::kGutter * 2 - kValueColumn);
+        lv_obj_set_height(v, lv_font_get_line_height(face(f_value)));
         lv_label_set_long_mode(v, LV_LABEL_LONG_DOT);
+        lv_label_set_text(v, value);
         lv_obj_align(v, LV_ALIGN_TOP_LEFT, metric::kGutter + kValueColumn, y);
         y += kListPitch;
     };
