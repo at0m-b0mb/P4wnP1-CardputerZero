@@ -397,21 +397,9 @@ void NetworkScreen::render() {
             const int y = kListTop + row * kListPitch;
 
             if (here) {
-                auto* hl = lv_obj_create(content_);
-                lv_obj_remove_style_all(hl);
-                lv_obj_set_size(hl, kScreenWidth - (metric::kGutter * 2) + 6, kListPitch);
-                lv_obj_set_style_radius(hl, 2, 0);
-                // A brass-tinted bar with a brass edge: #1A1A1A on true black was
-                // a cursor nobody could see.
-                lv_obj_set_style_bg_color(hl, p.brass, 0);
-                lv_obj_set_style_bg_opa(hl, LV_OPA_20, 0);
-                lv_obj_set_style_border_color(hl, p.brass, 0);
-                lv_obj_set_style_border_width(hl, 2, 0);
-                lv_obj_set_style_border_side(hl, LV_BORDER_SIDE_LEFT, 0);
-                lv_obj_align(hl, LV_ALIGN_TOP_LEFT, metric::kGutter - 3, y - 1);
-                // Beneath every label, or it clips the row above's descenders
-                // ("hidtest1.js" drew as "hidtest1.is").
-                lv_obj_move_background(hl);
+                make_selection_band(content_, metric::kGutter - 3, y,
+                                    kScreenWidth - (metric::kGutter * 2) + 6,
+                                    face(f_value), p.brass);
             }
 
             auto* label = lv_label_create(content_);

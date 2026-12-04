@@ -44,6 +44,30 @@ inline int band_line_y(const lv_font_t* font, int line) {
     return top + line * lh;
 }
 
+// The selection band behind the cursor row, shared by every list page so the
+// cursor looks identical everywhere. Two things that were wrong when each page
+// rolled its own: the band was kListPitch (14px) tall on a 12px face whose line
+// box is ~16px, so it clipped the row's descenders and the brass left edge
+// looked like a stub; and radius 2 rounded that edge shorter still. Here the
+// band is the font's full line height and the left edge is square, so it is a
+// clean full-height bar. The caller sets x/width (one column, or the whole row)
+// and places it under the label with move_background.
+inline lv_obj_t* make_selection_band(lv_obj_t* parent, int x, int y, int width,
+                                     const lv_font_t* font, lv_color_t accent) {
+    auto* hl = lv_obj_create(parent);
+    lv_obj_remove_style_all(hl);
+    lv_obj_set_size(hl, width, lv_font_get_line_height(font) + 1);
+    lv_obj_set_style_radius(hl, 0, 0);
+    lv_obj_set_style_bg_color(hl, accent, 0);
+    lv_obj_set_style_bg_opa(hl, LV_OPA_30, 0);
+    lv_obj_set_style_border_color(hl, accent, 0);
+    lv_obj_set_style_border_width(hl, 2, 0);
+    lv_obj_set_style_border_side(hl, LV_BORDER_SIDE_LEFT, 0);
+    lv_obj_align(hl, LV_ALIGN_TOP_LEFT, x, y - 1);
+    lv_obj_move_background(hl);
+    return hl;
+}
+
 // The first row to draw so the cursor stays on screen, centred when it can be.
 constexpr int list_first_row(int cursor, int count, int visible) {
     if (count <= visible) {
