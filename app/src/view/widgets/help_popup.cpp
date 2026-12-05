@@ -40,9 +40,9 @@ constexpr std::array<HelpRow, 5> kStatusRows = {{
 
 constexpr std::array<HelpRow, 5> kCableRows = {{
     {"UP / DOWN", "Move the cursor"},
-    {"LEFT / RIGHT", "Jump three rows"},
     {"SPACE", "Toggle a function"},
     {"ENTER", "Deploy (asks first)"},
+    {"L", "Load a stored USB preset"},
     {"Y / N", "Answer the question"},
 }};
 
@@ -64,9 +64,12 @@ constexpr std::array<HelpRow, 5> kLoadoutsRows = {{
     {"Y / N", "Answer the question"},
 }};
 
-constexpr std::array<HelpRow, 2> kJobsRows = {{
-    {"S", "Stop everything"},
-    {"", "This page refreshes itself"},
+constexpr std::array<HelpRow, 5> kJobsRows = {{
+    {"UP / DOWN", "Pick a trigger-action set"},
+    {"ENTER", "Apply it (asks first)"},
+    {"DEL", "Delete it (asks first)"},
+    {"S", "Stop all running jobs"},
+    {"Y / N", "Answer the question"},
 }};
 
 constexpr std::array<HelpRow, 3> kSystemRows = {{
@@ -75,11 +78,20 @@ constexpr std::array<HelpRow, 3> kSystemRows = {{
     {"Y / N", "Answer the question"},
 }};
 
-constexpr std::array<HelpRow, 4> kNetworkRows = {{
-    {"UP / DOWN", "Pick a Wi-Fi config"},
+constexpr std::array<HelpRow, 5> kNetworkRows = {{
+    {"UP / DOWN", "Pick a config"},
     {"ENTER", "Apply it (asks first)"},
+    {"DEL", "Delete it (asks first)"},
+    {"E", "Switch WiFi / Ethernet"},
     {"Y / N", "Answer the question"},
-    {"ESC", "Back to the home row"},
+}};
+
+constexpr std::array<HelpRow, 5> kBluetoothRows = {{
+    {"UP / DOWN", "Pick a stored config"},
+    {"ENTER", "Apply it (asks first)"},
+    {"DEL", "Delete it (asks first)"},
+    {"Y / N", "Answer the question"},
+    {"", "Save new configs from the web UI"},
 }};
 
 // What the badge calls each page, and which table it draws.
@@ -103,6 +115,8 @@ PageHelp help_for(model::AppPage page) {
             return {"SYSTEM", kSystemRows.data(), kSystemRows.size()};
         case model::AppPage::Network:
             return {"NETWORK", kNetworkRows.data(), kNetworkRows.size()};
+        case model::AppPage::Bluetooth:
+            return {"BLUETOOTH", kBluetoothRows.data(), kBluetoothRows.size()};
         case model::AppPage::Status:
         default:
             return {"STATUS", kStatusRows.data(), kStatusRows.size()};
