@@ -47,22 +47,31 @@ SystemAction g_pending = SystemAction::Identify;
 // connection dropped because it worked".
 bool g_going_down = false;
 
-constexpr int kRowPitch  = 10;
-constexpr int kRowStart  = 18;
-
 struct RowSpec {
     const char* name;
-    const char* detail;
     bool grave;  // true means the action is destructive / irreversible
 };
 
 const RowSpec kRows[kSystemActionRows] = {
-    {"Identify",   "blink LED",        false},
-    {"DB Backup",  "save the datastore", false},
-    {"DB Restore", "overwrite with backup", true},
-    {"Reboot",     "ends this session", true},
-    {"Shut down",  "ends this session", true},
+    {"Identify",   false},
+    {"DB Backup",  false},
+    {"Auto-start", false},
+    {"DB Restore", true},
+    {"Reboot",     true},
+    {"Shut down",  true},
 };
+
+constexpr int kGroupGap = 6;
+
+bool g_autostart_known = false;
+bool g_autostart_on    = false;
+
+void probe_autostart() {
+    int rc = std::system(
+        "systemctl --user is-enabled p4wnp1_panel-gate.timer >/dev/null 2>&1");
+    g_autostart_known = true;
+    g_autostart_on = (rc == 0);
+}
 
 std::string g_backup_name;
 
@@ -104,6 +113,19 @@ void activate_system_row(viewmodel::BaseViewModel& view_model) {
         g_message = out.ok ? "Backed up as " + g_backup_name + "."
                            : out.error;
         view_model.set_deploy_state(out.ok ? 3 : 4);
+        return;
+    }
+
+    if (g_pending == SystemAction::AutoStart) {
+        const char* cmd = g_autostart_on
+            ? "systemctl --user disable p4wnp1_panel-gate.timer >/dev/null 2>&1"
+            : "systemctl --user enable p4wnp1_panel-gate.timer >/dev/null 2>&1";
+        int rc = std::system(cmd);
+        probe_autostart();
+        g_message = (rc == 0)
+            ? (g_autostart_on ? "Auto-start enabled." : "Auto-start disabled.")
+            : "Could not change auto-start.";
+        view_model.set_deploy_state(rc == 0 ? 3 : 4);
         return;
     }
 
@@ -174,6 +196,7 @@ void SystemScreen::build_content(lv_obj_t* content) {
     client.set_timeout_ms(1200);
     g_service_up = client.reachable();
     g_checked = true;
+    probe_autostart();
 
     lv_subject_add_observer_obj(view_model().gadget_cursor_subject(), state_changed, content, this);
     lv_subject_add_observer_obj(view_model().deploy_state_subject(), state_changed, content, this);
@@ -204,20 +227,15 @@ void SystemScreen::render() {
         return f ? f : &lv_font_montserrat_12;
     };
 
-    const auto text_at = [&](const char* s, const lv_font_t* font, lv_color_t colour, int y) {
-        auto* l = lv_label_create(content_);
-        lv_label_set_text(l, s);
-        lv_obj_set_style_text_font(l, font, 0);
-        lv_obj_set_style_text_color(l, colour, 0);
-        lv_obj_align(l, LV_ALIGN_TOP_LEFT, metric::kGutter, y);
-        return l;
-    };
-
-    // --- what this build is ------------------------------------------------
-    text_at("P4wnP1 panel " P4WNP1_PANEL_VERSION, face(f_value), p.text, 0);
+    // --- header: version + service verdict --------------------------------
+    auto* caption = lv_label_create(content_);
+    lv_label_set_text(caption, "P4wnP1 panel " P4WNP1_PANEL_VERSION);
+    lv_obj_set_style_text_font(caption, face(f_label), 0);
+    lv_obj_set_style_text_color(caption, p.text_secondary, 0);
+    lv_obj_align(caption, LV_ALIGN_TOP_LEFT, metric::kGutter, 1);
 
     {
-        const char* verdict = !g_checked   ? "service unchecked"
+        const char* verdict = !g_checked   ? "unchecked"
                             : g_service_up ? "service up"
                                            : "no service";
         auto* v = lv_label_create(content_);
@@ -233,13 +251,23 @@ void SystemScreen::render() {
     lv_obj_set_size(rule, kScreenWidth - (metric::kGutter * 2), metric::kHairline);
     lv_obj_set_style_bg_color(rule, p.border, 0);
     lv_obj_set_style_bg_opa(rule, LV_OPA_COVER, 0);
-    lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, 15);
+    lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, 19);
 
-    // --- the action rows -----------------------------------------------------
-    for (int row = 0; row < kSystemActionRows; ++row) {
-        const bool here = row == cursor;
-        const int y = kRowStart + row * kRowPitch;
-        const bool grave = kRows[row].grave;
+    // --- action list, standard geometry with scrolling --------------------
+    const int count = kSystemActionRows;
+    const int visible = list_rows_that_fit(state != 0);
+    const int first = list_first_row(cursor, count, visible);
+
+    int gap = 0;
+    for (int row = 0; row < visible && first + row < count; ++row) {
+        const int index = first + row;
+        const bool here = index == cursor;
+        const bool grave = kRows[index].grave;
+
+        if (grave && index > 0 && !kRows[index - 1].grave) {
+            gap = kGroupGap;
+        }
+        const int y = kListTop + row * kListPitch + gap;
 
         if (here) {
             make_selection_band(content_, metric::kGutter - 3, y,
@@ -248,17 +276,19 @@ void SystemScreen::render() {
         }
 
         auto* name = lv_label_create(content_);
-        lv_label_set_text(name, kRows[row].name);
+        lv_label_set_text(name, kRows[index].name);
         lv_obj_set_style_text_font(name, here ? face(f_value) : face(f_label), 0);
         lv_obj_set_style_text_color(
             name, here ? (grave ? p.error : p.text) : p.text_secondary, 0);
         lv_obj_align(name, LV_ALIGN_TOP_LEFT, metric::kGutter, y);
 
-        auto* detail = lv_label_create(content_);
-        lv_label_set_text(detail, kRows[row].detail);
-        lv_obj_set_style_text_font(detail, face(f_note), 0);
-        lv_obj_set_style_text_color(detail, p.text_disabled, 0);
-        lv_obj_align(detail, LV_ALIGN_TOP_LEFT, metric::kGutter + 88, y + 1);
+        if (index == static_cast<int>(SystemAction::AutoStart) && g_autostart_known) {
+            auto* tag = lv_label_create(content_);
+            lv_label_set_text(tag, g_autostart_on ? "on" : "off");
+            lv_obj_set_style_text_font(tag, face(f_note), 0);
+            lv_obj_set_style_text_color(tag, g_autostart_on ? p.brass : p.text_disabled, 0);
+            lv_obj_align(tag, LV_ALIGN_TOP_RIGHT, -metric::kGutter, y + 1);
+        }
     }
 
     if (state == 0) {

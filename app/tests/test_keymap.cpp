@@ -46,7 +46,9 @@ int main() {
     expect(translate(ev::kY) == 'y' && translate(ev::kN) == 'n', "Y and N answer");
     expect(translate(ev::kSpace) == ' ', "Space toggles");
     expect(translate(ev::kB) == 'b', "B pins to boot");
-    expect(translate(18 /* KEY_E */) == 0, "unused letters are ignored");
+    expect(translate(ev::kE) == 'e', "E toggles Ethernet");
+    expect(translate(ev::kL) == 'l', "L loads a preset");
+    expect(translate(42 /* KEY_LEFTSHIFT */) == 0, "unused keys are ignored");
 
     std::printf("\n%s\n", failures ? "KEYMAP FAILURES" : "ALL KEYMAP CHECKS PASS");
     return failures ? 1 : 0;

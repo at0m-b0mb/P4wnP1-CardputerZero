@@ -72,10 +72,11 @@ constexpr std::array<HelpRow, 5> kJobsRows = {{
     {"Y / N", "Answer the question"},
 }};
 
-constexpr std::array<HelpRow, 3> kSystemRows = {{
+constexpr std::array<HelpRow, 4> kSystemRows = {{
     {"UP / DOWN", "Move the cursor"},
-    {"ENTER", "Do the selected thing"},
+    {"ENTER", "Do the selected action"},
     {"Y / N", "Answer the question"},
+    {"", "Auto-start toggles instantly"},
 }};
 
 constexpr std::array<HelpRow, 5> kNetworkRows = {{
