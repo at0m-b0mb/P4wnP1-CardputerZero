@@ -61,7 +61,7 @@ const RowSpec kRows[kSystemActionRows] = {
     {"Shut down",  true},
 };
 
-constexpr int kGroupGap = 6;
+constexpr int kGroupGap = 4;
 
 bool g_autostart_known = false;
 bool g_autostart_on    = false;
@@ -92,12 +92,19 @@ void activate_system_row(viewmodel::BaseViewModel& view_model) {
     g_pending = static_cast<SystemAction>(row);
 
     if (g_pending == SystemAction::Identify) {
-        service::RpcClient client(api_base(), token_path());
-        client.set_timeout_ms(3000);
-        const service::ActionOutcome out = client.set_led_blink(4);
-        g_message = out.ok ? "Blinking the LED on this device."
-                           : out.error;
-        view_model.set_deploy_state(out.ok ? 3 : 4);
+        // The CardputerZero has no user LED, so blink the screen instead:
+        // four quick white flashes the operator can see across a bench.
+        for (int i = 0; i < 4; ++i) {
+            lv_obj_set_style_bg_color(lv_screen_active(), lv_color_white(), 0);
+            lv_refr_now(nullptr);
+            lv_delay_ms(120);
+            lv_obj_set_style_bg_color(lv_screen_active(),
+                view::palette(view_model.is_dark_mode()).background, 0);
+            lv_refr_now(nullptr);
+            lv_delay_ms(120);
+        }
+        g_message = "That was this device.";
+        view_model.set_deploy_state(3);
         return;
     }
 
@@ -200,6 +207,7 @@ void SystemScreen::build_content(lv_obj_t* content) {
 
     lv_subject_add_observer_obj(view_model().gadget_cursor_subject(), state_changed, content, this);
     lv_subject_add_observer_obj(view_model().deploy_state_subject(), state_changed, content, this);
+    lv_subject_add_observer_obj(view_model().dark_mode_subject(), state_changed, content, this);
 
     render();
 }

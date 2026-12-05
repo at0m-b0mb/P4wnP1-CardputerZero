@@ -31,6 +31,7 @@ private:
 
     static void poll_timer_cb(lv_timer_t* timer);
     static void nav_cursor_changed(lv_observer_t* observer, lv_subject_t* subject);
+    static void theme_changed(lv_observer_t* observer, lv_subject_t* subject);
 
     lv_obj_t* content_{nullptr};
     lv_obj_t* hint_{nullptr};

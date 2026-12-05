@@ -125,6 +125,7 @@ void PayloadsScreen::build_content(lv_obj_t* content) {
     // second cursor subject would be a second thing to keep in step.
     lv_subject_add_observer_obj(view_model().gadget_cursor_subject(), state_changed, content, this);
     lv_subject_add_observer_obj(view_model().deploy_state_subject(), state_changed, content, this);
+    lv_subject_add_observer_obj(view_model().dark_mode_subject(), state_changed, content, this);
 
     render();
 }

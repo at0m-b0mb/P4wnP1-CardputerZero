@@ -112,6 +112,7 @@ void StatusScreen::poll() {
 void StatusScreen::build_content(lv_obj_t* content) {
     content_ = content;
     lv_subject_add_observer_obj(view_model().nav_cursor_subject(), nav_cursor_changed, content, this);
+    lv_subject_add_observer_obj(view_model().dark_mode_subject(), theme_changed, content, this);
     poll();
     poll_timer_ = lv_timer_create(poll_timer_cb, kStatusPollMs, this);
 }
@@ -309,6 +310,13 @@ void StatusScreen::nav_cursor_changed(lv_observer_t* observer, lv_subject_t*) {
     auto* self = static_cast<StatusScreen*>(lv_observer_get_user_data(observer));
     if (self) {
         self->render_hint();
+    }
+}
+
+void StatusScreen::theme_changed(lv_observer_t* observer, lv_subject_t*) {
+    auto* self = static_cast<StatusScreen*>(lv_observer_get_user_data(observer));
+    if (self) {
+        self->render();
     }
 }
 

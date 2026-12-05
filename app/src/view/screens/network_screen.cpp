@@ -318,6 +318,7 @@ void NetworkScreen::build_content(lv_obj_t* content) {
 
     lv_subject_add_observer_obj(view_model().gadget_cursor_subject(), state_changed, content, this);
     lv_subject_add_observer_obj(view_model().deploy_state_subject(), state_changed, content, this);
+    lv_subject_add_observer_obj(view_model().dark_mode_subject(), state_changed, content, this);
 
     // 3 seconds is slower than the Status screen (5s) because this one
     // listens for the operator pressing Enter to change state, and the

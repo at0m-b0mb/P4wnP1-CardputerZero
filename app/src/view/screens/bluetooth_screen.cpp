@@ -155,6 +155,7 @@ void BluetoothScreen::build_content(lv_obj_t* content) {
 
     lv_subject_add_observer_obj(view_model().gadget_cursor_subject(), state_changed, content, this);
     lv_subject_add_observer_obj(view_model().deploy_state_subject(), state_changed, content, this);
+    lv_subject_add_observer_obj(view_model().dark_mode_subject(), state_changed, content, this);
 
     poll_timer_ = lv_timer_create(poll_timer_cb, 5000, this);
 
