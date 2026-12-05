@@ -776,6 +776,12 @@ int Application::run() {
             else if (want == "system") {
                 view_model.show_system_page();
             }
+            else if (want == "network") {
+                view_model.enter_page(model::AppPage::Network);
+            }
+            else if (want == "bluetooth") {
+                view_model.enter_page(model::AppPage::Bluetooth);
+            }
             else {
                 view_model.show_status_page();
             }

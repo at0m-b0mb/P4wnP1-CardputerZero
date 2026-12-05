@@ -513,13 +513,27 @@ void NetworkScreen::render() {
         else {
             std::snprintf(head, sizeof(head), "Wi-Fi: %s", m.c_str());
         }
+
+        // AP status pip next to the heading
+        {
+            constexpr int kPipSz = 4;
+            const int pip_vy = (lv_font_get_line_height(face(f_label)) - kPipSz) / 2;
+            auto* pip = lv_obj_create(content_);
+            lv_obj_remove_style_all(pip);
+            lv_obj_set_size(pip, kPipSz, kPipSz);
+            lv_obj_set_style_radius(pip, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_color(pip, head_tone, 0);
+            lv_obj_set_style_bg_opa(pip, LV_OPA_COVER, 0);
+            lv_obj_align(pip, LV_ALIGN_TOP_LEFT, metric::kGutter, 1 + pip_vy);
+        }
+
         auto* mode = lv_label_create(content_);
         lv_label_set_text(mode, head);
         lv_obj_set_style_text_font(mode, face(f_label), 0);
         lv_obj_set_style_text_color(mode, head_tone, 0);
-        lv_obj_set_width(mode, 200);
+        lv_obj_set_width(mode, 190);
         lv_label_set_long_mode(mode, LV_LABEL_LONG_DOT);
-        lv_obj_align(mode, LV_ALIGN_TOP_LEFT, metric::kGutter, 1);
+        lv_obj_align(mode, LV_ALIGN_TOP_LEFT, metric::kGutter + 8, 1);
 
         if (g_listed_ok && !g_templates.empty()) {
             char s[40];

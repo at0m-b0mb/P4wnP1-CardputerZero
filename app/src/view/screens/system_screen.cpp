@@ -291,11 +291,36 @@ void SystemScreen::render() {
         lv_obj_align(name, LV_ALIGN_TOP_LEFT, metric::kGutter, y);
 
         if (index == static_cast<int>(SystemAction::AutoStart) && g_autostart_known) {
-            auto* tag = lv_label_create(content_);
-            lv_label_set_text(tag, g_autostart_on ? "on" : "off");
-            lv_obj_set_style_text_font(tag, face(f_note), 0);
-            lv_obj_set_style_text_color(tag, g_autostart_on ? p.brass : p.text_disabled, 0);
-            lv_obj_align(tag, LV_ALIGN_TOP_RIGHT, -metric::kGutter, y + 1);
+            constexpr int kSwW = 18, kSwH = 9, kSwKnob = 5;
+            const int sw_x = kScreenWidth - metric::kGutter - kSwW;
+            const int sw_vy = (lv_font_get_line_height(face(f_label)) - kSwH) / 2;
+            auto* sw_track = lv_obj_create(content_);
+            lv_obj_remove_style_all(sw_track);
+            lv_obj_set_size(sw_track, kSwW, kSwH);
+            lv_obj_set_style_radius(sw_track, kSwH / 2, 0);
+            lv_obj_align(sw_track, LV_ALIGN_TOP_LEFT, sw_x, y + sw_vy);
+            if (g_autostart_on) {
+                lv_obj_set_style_bg_color(sw_track, p.brass, 0);
+                lv_obj_set_style_bg_opa(sw_track, LV_OPA_COVER, 0);
+            } else {
+                lv_obj_set_style_border_color(sw_track, p.text_disabled, 0);
+                lv_obj_set_style_border_width(sw_track, 1, 0);
+                lv_obj_set_style_bg_opa(sw_track, LV_OPA_TRANSP, 0);
+            }
+            auto* sw_knob = lv_obj_create(content_);
+            lv_obj_remove_style_all(sw_knob);
+            lv_obj_set_size(sw_knob, kSwKnob, kSwKnob);
+            lv_obj_set_style_radius(sw_knob, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_opa(sw_knob, LV_OPA_COVER, 0);
+            const int sw_ky = y + sw_vy + (kSwH - kSwKnob) / 2;
+            if (g_autostart_on) {
+                lv_obj_set_style_bg_color(sw_knob, p.background, 0);
+                lv_obj_align(sw_knob, LV_ALIGN_TOP_LEFT,
+                             sw_x + kSwW - kSwKnob - 2, sw_ky);
+            } else {
+                lv_obj_set_style_bg_color(sw_knob, p.text_disabled, 0);
+                lv_obj_align(sw_knob, LV_ALIGN_TOP_LEFT, sw_x + 2, sw_ky);
+            }
         }
     }
 

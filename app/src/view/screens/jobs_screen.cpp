@@ -363,11 +363,23 @@ void JobsScreen::render() {
             lv_obj_align(name, LV_ALIGN_TOP_LEFT, metric::kGutter, y);
 
             if (is_active) {
+                constexpr int kPipSz = 4;
+                const int pip_vy = (lv_font_get_line_height(face(f_note)) - kPipSz) / 2;
+                const int tag_x = kScreenWidth - metric::kGutter - 40;
+
+                auto* dot = lv_obj_create(content_);
+                lv_obj_remove_style_all(dot);
+                lv_obj_set_size(dot, kPipSz, kPipSz);
+                lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+                lv_obj_set_style_bg_color(dot, p.success, 0);
+                lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+                lv_obj_align(dot, LV_ALIGN_TOP_LEFT, tag_x, y + 1 + pip_vy);
+
                 auto* tag = lv_label_create(content_);
                 lv_label_set_text(tag, "active");
                 lv_obj_set_style_text_font(tag, face(f_note), 0);
                 lv_obj_set_style_text_color(tag, p.success, 0);
-                lv_obj_align(tag, LV_ALIGN_TOP_RIGHT, -metric::kGutter, y + 1);
+                lv_obj_align(tag, LV_ALIGN_TOP_LEFT, tag_x + kPipSz + 3, y + 1);
             }
         }
 

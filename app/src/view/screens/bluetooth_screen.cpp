@@ -219,18 +219,52 @@ void BluetoothScreen::render() {
             lv_obj_align(name, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 1);
         }
 
-        // Line 2: flags
-        char flags[80];
-        std::snprintf(flags, sizeof(flags), "%s  %s  %s  %s",
-                      g_info.powered      ? "On"   : "Off",
-                      g_info.discoverable ? "Disc" : "Hidden",
-                      g_info.low_energy   ? "BLE"  : "Classic",
-                      g_info.nap          ? "NAP"  : "");
-        auto* fl = lv_label_create(content_);
-        lv_label_set_text(fl, flags);
-        lv_obj_set_style_text_font(fl, face(f_note), 0);
-        lv_obj_set_style_text_color(fl, p.text_secondary, 0);
-        lv_obj_align(fl, LV_ALIGN_TOP_LEFT, metric::kGutter, 15);
+        // Line 2: status flags as pip-dot + label pairs
+        {
+            constexpr int kPipSz = 4;
+            const int pip_vy = (lv_font_get_line_height(face(f_note)) - kPipSz) / 2;
+            const int fy = 15;
+
+            struct Flag { const char* label; bool active; int width; };
+            const Flag flags[] = {
+                {g_info.powered      ? "On"      : "Off",     g_info.powered,      24},
+                {g_info.discoverable ? "Disc"    : "Hidden",  g_info.discoverable, 42},
+                {g_info.low_energy   ? "BLE"     : "Classic", g_info.low_energy,   48},
+            };
+            int fx = metric::kGutter;
+            for (const auto& f : flags) {
+                auto* dot = lv_obj_create(content_);
+                lv_obj_remove_style_all(dot);
+                lv_obj_set_size(dot, kPipSz, kPipSz);
+                lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+                lv_obj_set_style_bg_color(dot, f.active ? p.brass : p.border, 0);
+                lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+                lv_obj_align(dot, LV_ALIGN_TOP_LEFT, fx, fy + pip_vy);
+
+                auto* fl = lv_label_create(content_);
+                lv_label_set_text(fl, f.label);
+                lv_obj_set_style_text_font(fl, face(f_note), 0);
+                lv_obj_set_style_text_color(fl, f.active ? p.text_secondary
+                                                         : p.text_disabled, 0);
+                lv_obj_align(fl, LV_ALIGN_TOP_LEFT, fx + kPipSz + 3, fy);
+                fx += kPipSz + 3 + f.width;
+            }
+            if (g_info.nap) {
+                auto* dot = lv_obj_create(content_);
+                lv_obj_remove_style_all(dot);
+                lv_obj_set_size(dot, kPipSz, kPipSz);
+                lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+                lv_obj_set_style_bg_color(dot, p.brass, 0);
+                lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+                lv_obj_align(dot, LV_ALIGN_TOP_LEFT, fx, fy + pip_vy);
+
+                auto* fl = lv_label_create(content_);
+                lv_label_set_text(fl, "NAP");
+                lv_obj_set_style_text_font(fl, face(f_note), 0);
+                lv_obj_set_style_text_color(fl, p.text_secondary, 0);
+                lv_obj_align(fl, LV_ALIGN_TOP_LEFT, fx + kPipSz + 3, fy);
+            }
+        }
     }
 
     {
