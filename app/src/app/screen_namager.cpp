@@ -12,6 +12,8 @@
 #include "loadouts_screen.h"
 #include "jobs_screen.h"
 #include "system_screen.h"
+#include "network_screen.h"
+#include "bluetooth_screen.h"
 
 namespace app {
 namespace {
@@ -93,6 +95,18 @@ void ScreenManager::show_system_screen() {
     has_loaded_page_ = true;
 }
 
+void ScreenManager::show_network_screen() {
+    load_screen(std::make_unique<screen::NetworkScreen>(view_model_, assets_));
+    loaded_page_ = model::AppPage::Network;
+    has_loaded_page_ = true;
+}
+
+void ScreenManager::show_bluetooth_screen() {
+    load_screen(std::make_unique<screen::BluetoothScreen>(view_model_, assets_));
+    loaded_page_ = model::AppPage::Bluetooth;
+    has_loaded_page_ = true;
+}
+
 void ScreenManager::request_page(model::AppPage page) {
     requested_page_ = page;
 
@@ -116,6 +130,8 @@ void ScreenManager::flush_requested_page() {
         case model::AppPage::Loadouts: show_loadouts_screen(); return;
         case model::AppPage::Jobs:     show_jobs_screen();     return;
         case model::AppPage::System:   show_system_screen();   return;
+        case model::AppPage::Network:   show_network_screen();   return;
+        case model::AppPage::Bluetooth: show_bluetooth_screen(); return;
         case model::AppPage::Status:
         default:                       show_status_screen();   return;
     }

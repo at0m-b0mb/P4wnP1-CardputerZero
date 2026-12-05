@@ -10,6 +10,7 @@
 #include "bindings.h"
 #include "network_custody_runtime.h"
 #include "rpc_client.h"
+#include "token_source.h"
 #include "theme.h"
 #include "ui_const.h"
 
@@ -46,16 +47,18 @@ std::string api_base() {
 }
 
 std::string token_path() {
-    if (const char* v = std::getenv("P4WNP1_TOKEN")) {
-        return v;
-    }
-    return "/run/p4wnp1/local.token";
+    return service::default_token_path();
 }
 
 // Held across a re-render so the result of the last deploy can be shown.
 std::string g_last_error;
 // What custody did alongside the deploy, shown under the result.
 std::string g_custody_note;
+
+// Stored USB presets, fetched once per screen build.
+std::vector<std::string> g_usb_presets;
+int g_preset_index = 0;
+CableAction g_cable_action = CableAction::Compose;
 
 } // namespace
 
@@ -89,9 +92,13 @@ void deploy_selected(viewmodel::BaseViewModel& view_model) {
             service::netcustody::reconcile_now(service::netcustody::system_effects(), armed);
         g_custody_note.clear();
         if (!custody.ok) {
-            g_custody_note = custody.needs_root
-                                 ? "Deployed, but NetworkManager needs root to pause."
-                                 : "Deployed. Networking untouched: " + custody.error;
+            // Short and in the operator's terms. The path and errno belong in
+            // a log: on screen "Deployed. Networking untouched: could not
+            // record the borrow at /run/..." was cut off mid-path and read as
+            // a failure, when the deploy had worked and Wi-Fi was simply left
+            // running -- which is what keeps SSH and the web console up.
+            (void)custody.needs_root;
+            g_custody_note = "Deployed. Wi-Fi left running, as it was.";
         }
         else if (custody.changed) {
             g_custody_note = armed ? "NetworkManager paused while this gadget is up."
@@ -124,6 +131,48 @@ bool selection_over_budget(const viewmodel::BaseViewModel& view_model) {
     return used > kEndpointBudget;
 }
 
+CableAction cable_action() { return g_cable_action; }
+
+int usb_preset_count() {
+    return static_cast<int>(g_usb_presets.size());
+}
+
+void arm_usb_preset(viewmodel::BaseViewModel& view_model) {
+    if (g_usb_presets.empty() || view_model.deploy_state() != 0) {
+        return;
+    }
+    g_cable_action = CableAction::Preset;
+    view_model.set_deploy_state(1);
+}
+
+void cycle_usb_preset(int direction) {
+    if (g_usb_presets.empty()) return;
+    const int n = static_cast<int>(g_usb_presets.size());
+    g_preset_index = (g_preset_index + direction + n) % n;
+}
+
+void confirm_usb_preset(viewmodel::BaseViewModel& view_model) {
+    if (g_preset_index < 0 || g_preset_index >= static_cast<int>(g_usb_presets.size())) {
+        g_last_error = "no preset selected";
+        g_cable_action = CableAction::Compose;
+        view_model.set_deploy_state(4);
+        return;
+    }
+
+    const std::string& name = g_usb_presets[static_cast<std::size_t>(g_preset_index)];
+    service::RpcClient client(api_base(), token_path());
+    client.set_timeout_ms(8000);
+    const service::ActionOutcome out = client.deploy_stored_usb_settings(name);
+    g_last_error = out.error;
+    g_custody_note.clear();
+
+    if (out.ok) {
+        g_custody_note = "Applied USB preset: " + name;
+    }
+    g_cable_action = CableAction::Compose;
+    view_model.set_deploy_state(out.ok ? 3 : 4);
+}
+
 
 CableScreen::CableScreen(viewmodel::BaseViewModel& view_model, app::AssetManager& assets)
     : BaseScreen(view_model, assets) {
@@ -140,8 +189,14 @@ void CableScreen::state_changed(lv_observer_t* observer, lv_subject_t*) {
 void CableScreen::build_content(lv_obj_t* content) {
     content_ = content;
 
-    // Selection and cursor both live in the view model, so they survive this
-    // screen being torn down and rebuilt when the page changes.
+    service::RpcClient client(api_base(), token_path());
+    client.set_timeout_ms(1500);
+    const service::Listing presets = client.list_stored_usb_settings();
+    if (presets.ok) {
+        g_usb_presets = presets.items;
+    }
+    g_preset_index = 0;
+
     lv_subject_add_observer_obj(view_model().gadget_mask_subject(), state_changed, content, this);
     lv_subject_add_observer_obj(view_model().gadget_cursor_subject(), state_changed, content, this);
     lv_subject_add_observer_obj(view_model().deploy_state_subject(), state_changed, content, this);
@@ -178,11 +233,23 @@ void CableScreen::render() {
     };
 
     // --- the meter ---------------------------------------------------------
+    // With the confirm band up there are 74px above it, and the normal layout
+    // needs 91: the band covered half of row two and all of row three, so the
+    // operator was asked "Deploy?" without seeing what. Pack the meter tighter
+    // instead, keeping every row in view.
+    const bool band_up = view_model().deploy_state() != 0;
+    const int caption_y = band_up ? 1 : 6;
+    const int meter_y   = band_up ? 18 : 24;
+    const int meter_h   = band_up ? 5 : 7;
+    const int rule_y    = band_up ? 26 : 38;
+    const int rows_y    = band_up ? 28 : 46;
+    static_assert(28 + 3 * kRowPitch <= kContentHeight - kBandHeight,
+                  "the packed grid must end above the band");
     auto* caption = lv_label_create(content_);
     lv_label_set_text(caption, "USB endpoints");
     lv_obj_set_style_text_font(caption, face(f_label), 0);
     lv_obj_set_style_text_color(caption, p.text_secondary, 0);
-    lv_obj_align(caption, LV_ALIGN_TOP_LEFT, metric::kGutter, 6);
+    lv_obj_align(caption, LV_ALIGN_TOP_LEFT, metric::kGutter, caption_y);
 
     char tally[24];
     std::snprintf(tally, sizeof(tally), "%d of %d", used, kEndpointBudget);
@@ -190,7 +257,7 @@ void CableScreen::render() {
     lv_label_set_text(count, tally);
     lv_obj_set_style_text_font(count, face(f_value), 0);
     lv_obj_set_style_text_color(count, over ? p.error : p.text, 0);
-    lv_obj_align(count, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 6);
+    lv_obj_align(count, LV_ALIGN_TOP_RIGHT, -metric::kGutter, caption_y);
 
     // One segment per endpoint. A spent endpoint is filled and a free one is
     // an outline, so the shape carries the reading and colour is not doing the
@@ -201,9 +268,9 @@ void CableScreen::render() {
     for (int i = 0; i < kEndpointBudget; ++i) {
         auto* seg = lv_obj_create(content_);
         lv_obj_remove_style_all(seg);
-        lv_obj_set_size(seg, seg_w, 7);
+        lv_obj_set_size(seg, seg_w, meter_h);
         lv_obj_set_style_radius(seg, 1, 0);
-        lv_obj_align(seg, LV_ALIGN_TOP_LEFT, metric::kGutter + i * (seg_w + kSegGap), 24);
+        lv_obj_align(seg, LV_ALIGN_TOP_LEFT, metric::kGutter + i * (seg_w + kSegGap), meter_y);
         if (i < used) {
             lv_obj_set_style_bg_color(seg, over ? p.error : p.shine, 0);
             lv_obj_set_style_bg_opa(seg, LV_OPA_COVER, 0);
@@ -220,7 +287,7 @@ void CableScreen::render() {
     lv_obj_set_size(rule, track, metric::kHairline);
     lv_obj_set_style_bg_color(rule, p.border, 0);
     lv_obj_set_style_bg_opa(rule, LV_OPA_COVER, 0);
-    lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, 38);
+    lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, rule_y);
 
     // --- the functions, two columns ----------------------------------------
     for (int i = 0; i < kGadgetRows; ++i) {
@@ -230,18 +297,13 @@ void CableScreen::render() {
         const int col = i / 3;
         const int row = i % 3;
         const int x = metric::kGutter + col * kColumnWidth;
-        const int y = 46 + row * kRowPitch;
+        const int y = rows_y + row * kRowPitch;
 
         // The cursor is a filled bar behind the row rather than a different
         // text colour, so it stays legible whatever state the row is in.
         if (here) {
-            auto* hl = lv_obj_create(content_);
-            lv_obj_remove_style_all(hl);
-            lv_obj_set_size(hl, kColumnWidth - 6, kRowPitch - 1);
-            lv_obj_set_style_radius(hl, 2, 0);
-            lv_obj_set_style_bg_color(hl, p.button, 0);
-            lv_obj_set_style_bg_opa(hl, LV_OPA_COVER, 0);
-            lv_obj_align(hl, LV_ALIGN_TOP_LEFT, x - 3, y - 1);
+            make_selection_band(content_, x - 3, y, kColumnWidth - 6,
+                                face(f_value), p.brass);
         }
 
         auto* mark = lv_label_create(content_);
@@ -270,18 +332,20 @@ void CableScreen::render() {
 
     const char* message = nullptr;
     lv_color_t tone = p.text_disabled;
+    std::string preset_prompt;
     switch (deploy_state) {
         case 1:
-            // The consequence is named, because re-enumeration is something
-            // the attached host notices and the operator may not expect.
-            // Naming the second consequence only when it applies. A
-            // keyboard-only gadget does not pause NetworkManager, and
-            // warning about it anyway would train the operator to ignore
-            // the line that matters.
-            message = selection_carries_network(view_model())
-                          ? "Deploy? USB re-enumerates and NetworkManager pauses."
-                          : "Deploy? The host's USB link re-enumerates.";
-            tone = p.brass;
+            if (g_cable_action == CableAction::Preset) {
+                const std::string& pname = g_usb_presets[static_cast<std::size_t>(g_preset_index)];
+                preset_prompt = "Load USB preset \"" + pname + "\"?";
+                message = preset_prompt.c_str();
+                tone = p.brass;
+            } else {
+                message = selection_carries_network(view_model())
+                              ? "Deploy? USB re-enumerates and NetworkManager pauses."
+                              : "Deploy? The host's USB link re-enumerates.";
+                tone = p.brass;
+            }
             break;
         case 2: message = "Deploying..."; tone = p.text_secondary; break;
         case 3:
@@ -294,9 +358,21 @@ void CableScreen::render() {
             tone = p.error;
             break;
         default:
-            message = over ? "Over budget. Turn something off before deploying."
-                           : "Not deployed. Nothing has changed on the host.";
-            tone = over ? p.error : p.text_disabled;
+            if (over) {
+                message = "Over budget. Turn something off before deploying.";
+                tone = p.error;
+            } else if (!g_usb_presets.empty()) {
+                char buf[64];
+                std::snprintf(buf, sizeof(buf), "%d stored USB preset%s.  L to load.",
+                              static_cast<int>(g_usb_presets.size()),
+                              g_usb_presets.size() == 1 ? "" : "s");
+                preset_prompt = buf;
+                message = preset_prompt.c_str();
+                tone = p.text_disabled;
+            } else {
+                message = "Not deployed. Nothing has changed on the host.";
+                tone = p.text_disabled;
+            }
             break;
     }
 
@@ -315,7 +391,6 @@ void CableScreen::render() {
     // Anything else is a moment that wants the operator's attention, so it is
     // an opaque band rather than text floating over the rows it would
     // otherwise collide with.
-    constexpr int kBandHeight = 34;
     auto* band = lv_obj_create(content_);
     lv_obj_remove_style_all(band);
     lv_obj_set_size(band, kScreenWidth, kBandHeight);
@@ -338,15 +413,21 @@ void CableScreen::render() {
     // Without it the label is content-sized, a long message wraps to a second
     // line, and that line prints straight through the key hints below -- which
     // is how "Apply airgap? ..." came out overlapping "Y yes  N cancel".
-    lv_obj_set_height(text, metric::kTextNote + 2);
-    lv_obj_align(text, LV_ALIGN_TOP_LEFT, metric::kGutter, 5);
+    lv_obj_set_height(text, band_line_height(face(f_note)));
+    lv_obj_align(text, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 0));
 
     if (deploy_state == 1) {
         auto* keys = lv_label_create(band);
-        lv_label_set_text(keys, "Y deploy    N cancel");
+        if (g_cable_action == CableAction::Preset && g_usb_presets.size() > 1) {
+            lv_label_set_text(keys, "Y load    N cancel    \xE2\x86\x90\xE2\x86\x92 cycle");
+        } else if (g_cable_action == CableAction::Preset) {
+            lv_label_set_text(keys, "Y load    N cancel");
+        } else {
+            lv_label_set_text(keys, "Y deploy    N cancel");
+        }
         lv_obj_set_style_text_font(keys, face(f_note), 0);
         lv_obj_set_style_text_color(keys, p.text_secondary, 0);
-        lv_obj_align(keys, LV_ALIGN_TOP_LEFT, metric::kGutter, 19);
+        lv_obj_align(keys, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 1));
     }
 }
 

@@ -37,6 +37,22 @@ void cancel_all_jobs(viewmodel::BaseViewModel& view_model);
 // How many jobs the last poll found.
 int job_count();
 
+// How many stored TAS sets the last listing found.
+int stored_tas_count();
+
+enum class JobsAction {
+    StopAll = 0,
+    DeployTAS,
+    DeleteTAS,
+};
+
+JobsAction jobs_action();
+
+void arm_deploy_tas(viewmodel::BaseViewModel& view_model);
+void arm_delete_tas(viewmodel::BaseViewModel& view_model);
+void confirm_deploy_tas(viewmodel::BaseViewModel& view_model);
+void confirm_delete_tas(viewmodel::BaseViewModel& view_model);
+
 class JobsScreen : public BaseScreen {
 public:
     JobsScreen(viewmodel::BaseViewModel& view_model, app::AssetManager& assets);

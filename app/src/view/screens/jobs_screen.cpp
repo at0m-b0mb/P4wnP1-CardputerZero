@@ -11,6 +11,7 @@
 #include "freshness.h"
 #include "redact.h"
 #include "rpc_client.h"
+#include "token_source.h"
 #include "theme.h"
 #include "ui_const.h"
 
@@ -31,10 +32,7 @@ std::string api_base() {
 }
 
 std::string token_path() {
-    if (const char* v = std::getenv("P4WNP1_TOKEN")) {
-        return v;
-    }
-    return "/run/p4wnp1/local.token";
+    return service::default_token_path();
 }
 
 std::int64_t now_ms() {
@@ -54,7 +52,12 @@ bool g_last_attempt_ok = false;
 std::int64_t g_last_ok_ms = 0;
 std::string g_message;
 
-constexpr int kRowPitch = 14;
+// Trigger-action set state, refreshed on each poll.
+service::RpcClient::DeployedTAS g_deployed_tas;
+std::vector<std::string> g_stored_tas;
+JobsAction g_jobs_action = JobsAction::StopAll;
+
+
 
 void age_text(char* buf, std::size_t n, int age_ms) {
     const int s = age_ms / 1000;
@@ -70,6 +73,66 @@ void age_text(char* buf, std::size_t n, int age_ms) {
 
 int job_count() {
     return static_cast<int>(g_rows.size());
+}
+
+int stored_tas_count() {
+    return static_cast<int>(g_stored_tas.size());
+}
+
+JobsAction jobs_action() { return g_jobs_action; }
+
+void arm_deploy_tas(viewmodel::BaseViewModel& view_model) {
+    if (g_stored_tas.empty() || view_model.deploy_state() != 0) return;
+    g_jobs_action = JobsAction::DeployTAS;
+    view_model.set_deploy_state(1);
+}
+
+void arm_delete_tas(viewmodel::BaseViewModel& view_model) {
+    if (g_stored_tas.empty() || view_model.deploy_state() != 0) return;
+    const int32_t cursor = view_model.gadget_cursor();
+    if (cursor < 0 || cursor >= static_cast<int32_t>(g_stored_tas.size())) return;
+    g_jobs_action = JobsAction::DeleteTAS;
+    view_model.set_deploy_state(1);
+}
+
+void confirm_deploy_tas(viewmodel::BaseViewModel& view_model) {
+    const int32_t cursor = view_model.gadget_cursor();
+    if (cursor < 0 || cursor >= static_cast<int32_t>(g_stored_tas.size())) {
+        g_message = "nothing selected";
+        g_jobs_action = JobsAction::StopAll;
+        view_model.set_deploy_state(4);
+        return;
+    }
+    const std::string& name = g_stored_tas[static_cast<std::size_t>(cursor)];
+    service::RpcClient client(api_base(), token_path());
+    client.set_timeout_ms(4000);
+    const service::ActionOutcome out = client.deploy_stored_trigger_action_sets(name);
+    g_message = out.ok ? "Applied trigger set: " + name : out.error;
+    g_jobs_action = JobsAction::StopAll;
+    view_model.set_deploy_state(out.ok ? 3 : 4);
+}
+
+void confirm_delete_tas(viewmodel::BaseViewModel& view_model) {
+    const int32_t cursor = view_model.gadget_cursor();
+    if (cursor < 0 || cursor >= static_cast<int32_t>(g_stored_tas.size())) {
+        g_message = "nothing selected";
+        g_jobs_action = JobsAction::StopAll;
+        view_model.set_deploy_state(4);
+        return;
+    }
+    const std::string& name = g_stored_tas[static_cast<std::size_t>(cursor)];
+    service::RpcClient client(api_base(), token_path());
+    client.set_timeout_ms(4000);
+    const service::ActionOutcome out = client.delete_stored_trigger_action_sets(name);
+    g_message = out.ok ? "Deleted: " + name : out.error;
+    g_jobs_action = JobsAction::StopAll;
+    if (out.ok) {
+        g_stored_tas.erase(g_stored_tas.begin() + cursor);
+        if (cursor >= static_cast<int32_t>(g_stored_tas.size()) && !g_stored_tas.empty()) {
+            view_model.set_gadget_cursor(static_cast<int32_t>(g_stored_tas.size()) - 1);
+        }
+    }
+    view_model.set_deploy_state(out.ok ? 3 : 4);
 }
 
 void cancel_all_jobs(viewmodel::BaseViewModel& view_model) {
@@ -122,10 +185,7 @@ void JobsScreen::poll() {
         for (std::size_t i = 0; i < ids.ids.size(); ++i) {
             Row row;
             row.id = ids.ids[i];
-            // One extra call per row, so only for rows that will be drawn.
-            // A list of forty jobs must not cost forty round trips to render
-            // five lines.
-            if (i < static_cast<std::size_t>(kJobRowsVisible)) {
+            if (i < static_cast<std::size_t>(view::list_rows_that_fit(false))) {
                 row.label = client.job_label(row.id);
             }
             rows.push_back(row);
@@ -133,6 +193,12 @@ void JobsScreen::poll() {
         g_rows = std::move(rows);
         g_ever_reached = true;
         g_last_ok_ms = now_ms();
+
+        g_deployed_tas = client.fetch_deployed_trigger_action_set();
+        const service::Listing tas_list = client.list_stored_trigger_action_sets();
+        if (tas_list.ok) {
+            g_stored_tas = tas_list.items;
+        }
     }
 
     render();
@@ -142,6 +208,7 @@ void JobsScreen::build_content(lv_obj_t* content) {
     content_ = content;
 
     lv_subject_add_observer_obj(view_model().deploy_state_subject(), state_changed, content, this);
+    lv_subject_add_observer_obj(view_model().gadget_cursor_subject(), state_changed, content, this);
 
     poll();
     poll_timer_ = lv_timer_create(poll_timer_cb, kJobsPollMs, this);
@@ -203,7 +270,7 @@ void JobsScreen::render() {
     lv_obj_set_style_text_color(caption,
                                 g_rows.empty() ? p.text_secondary
                                                : (live ? p.brass : p.text_disabled), 0);
-    lv_obj_align(caption, LV_ALIGN_TOP_LEFT, metric::kGutter, 3);
+    lv_obj_align(caption, LV_ALIGN_TOP_LEFT, metric::kGutter, 1);
 
     {
         // The age matters more here than anywhere: this is the screen you
@@ -232,19 +299,138 @@ void JobsScreen::render() {
     lv_obj_set_size(rule, kScreenWidth - (metric::kGutter * 2), metric::kHairline);
     lv_obj_set_style_bg_color(rule, p.border, 0);
     lv_obj_set_style_bg_opa(rule, LV_OPA_COVER, 0);
-    lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, 17);
+    lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, 19);
 
-    // --- nothing running is a fine answer, said plainly --------------------
+    // --- nothing running: show stored TAS sets as a navigable list ----------
     if (g_rows.empty()) {
-        auto* quiet = lv_label_create(content_);
-        lv_label_set_text(quiet, live
-                                     ? "No payload is typing into the attached host."
-                                     : "Nothing was running when this was last read.");
-        lv_obj_set_style_text_font(quiet, face(f_note), 0);
-        lv_obj_set_style_text_color(quiet, p.text_disabled, 0);
-        lv_obj_set_width(quiet, kScreenWidth - (metric::kGutter * 2));
-        lv_label_set_long_mode(quiet, LV_LABEL_LONG_WRAP);
-        lv_obj_align(quiet, LV_ALIGN_TOP_LEFT, metric::kGutter, 26);
+        const int32_t cursor = view_model().gadget_cursor();
+
+        if (g_stored_tas.empty()) {
+            auto* quiet = lv_label_create(content_);
+            lv_label_set_text(quiet, live
+                                         ? "No payload is typing into the attached host."
+                                         : "Nothing was running when this was last read.");
+            lv_obj_set_style_text_font(quiet, face(f_note), 0);
+            lv_obj_set_style_text_color(quiet, p.text_disabled, 0);
+            lv_obj_set_width(quiet, kScreenWidth - (metric::kGutter * 2));
+            lv_label_set_long_mode(quiet, LV_LABEL_LONG_WRAP);
+            lv_obj_align(quiet, LV_ALIGN_TOP_LEFT, metric::kGutter, 26);
+            return;
+        }
+
+        // Active TAS summary at top
+        if (g_deployed_tas.ok && !g_deployed_tas.name.empty()) {
+            char detail[64];
+            std::snprintf(detail, sizeof(detail), "active: %s (%d/%d)",
+                          g_deployed_tas.name.c_str(),
+                          g_deployed_tas.active_count, g_deployed_tas.trigger_count);
+            auto* td = lv_label_create(content_);
+            lv_label_set_text(td, detail);
+            lv_obj_set_style_text_font(td, face(f_note), 0);
+            lv_obj_set_style_text_color(td, p.text_disabled, 0);
+            lv_obj_set_width(td, kScreenWidth - (metric::kGutter * 2));
+            lv_label_set_long_mode(td, LV_LABEL_LONG_DOT);
+            lv_obj_align(td, LV_ALIGN_TOP_LEFT, metric::kGutter, kListTop - 2);
+        }
+
+        // Stored TAS list
+        constexpr int kTASListTop = 36;
+        constexpr int kTASPitch = 14;
+        const int tas_count = static_cast<int>(g_stored_tas.size());
+        const int visible = list_rows_that_fit(state != 0);
+        const int first = list_first_row(cursor, tas_count, visible);
+
+        for (int row = 0; row < visible && first + row < tas_count; ++row) {
+            const int index = first + row;
+            const bool here = index == cursor;
+            const int y = kTASListTop + row * kTASPitch;
+            const bool is_active = g_deployed_tas.ok &&
+                                   g_stored_tas[static_cast<std::size_t>(index)] == g_deployed_tas.name;
+
+            if (here) {
+                make_selection_band(content_, metric::kGutter - 3, y,
+                                    kScreenWidth - (metric::kGutter * 2) + 6,
+                                    face(f_value), p.brass);
+            }
+
+            auto* name = lv_label_create(content_);
+            lv_label_set_text(name, g_stored_tas[static_cast<std::size_t>(index)].c_str());
+            lv_obj_set_style_text_font(name, here ? face(f_value) : face(f_label), 0);
+            lv_obj_set_style_text_color(name, here ? p.text : p.text_secondary, 0);
+            lv_obj_set_width(name, kScreenWidth - (metric::kGutter * 2) - 50);
+            lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+            lv_obj_align(name, LV_ALIGN_TOP_LEFT, metric::kGutter, y);
+
+            if (is_active) {
+                auto* tag = lv_label_create(content_);
+                lv_label_set_text(tag, "active");
+                lv_obj_set_style_text_font(tag, face(f_note), 0);
+                lv_obj_set_style_text_color(tag, p.success, 0);
+                lv_obj_align(tag, LV_ALIGN_TOP_RIGHT, -metric::kGutter, y + 1);
+            }
+        }
+
+        // --- band for TAS actions ---------------------------------------------
+        if (state == 0) {
+            return;
+        }
+
+        const char* message = nullptr;
+        lv_color_t tone = p.text_disabled;
+        std::string tas_prompt;
+        switch (state) {
+            case 1:
+                if (g_jobs_action == JobsAction::DeployTAS) {
+                    tas_prompt = "Apply \"" +
+                        g_stored_tas[static_cast<std::size_t>(cursor)] + "\"?";
+                    message = tas_prompt.c_str();
+                    tone = p.brass;
+                } else if (g_jobs_action == JobsAction::DeleteTAS) {
+                    tas_prompt = "Delete \"" +
+                        g_stored_tas[static_cast<std::size_t>(cursor)] + "\"?";
+                    message = tas_prompt.c_str();
+                    tone = p.warning;
+                }
+                break;
+            case 2: message = "Working..."; tone = p.text_secondary; break;
+            case 3: message = g_message.c_str(); tone = p.success; break;
+            case 4:
+            default:
+                message = g_message.empty() ? "Refused." : g_message.c_str();
+                tone = p.error;
+                break;
+        }
+
+        auto* band = lv_obj_create(content_);
+        lv_obj_remove_style_all(band);
+        lv_obj_set_size(band, kScreenWidth, kBandHeight);
+        lv_obj_set_style_bg_color(band, p.surface, 0);
+        lv_obj_set_style_bg_opa(band, LV_OPA_COVER, 0);
+        lv_obj_set_style_border_color(band, p.border, 0);
+        lv_obj_set_style_border_width(band, metric::kHairline, 0);
+        lv_obj_set_style_border_side(band, LV_BORDER_SIDE_TOP, 0);
+        lv_obj_set_style_pad_all(band, 0, 0);
+        lv_obj_clear_flag(band, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_align(band, LV_ALIGN_BOTTOM_MID, 0, 0);
+
+        auto* text = lv_label_create(band);
+        lv_label_set_text(text, message);
+        lv_obj_set_style_text_font(text, face(f_note), 0);
+        lv_obj_set_style_text_color(text, tone, 0);
+        lv_obj_set_width(text, kScreenWidth - (metric::kGutter * 2));
+        lv_label_set_long_mode(text, LV_LABEL_LONG_DOT);
+        lv_obj_set_height(text, band_line_height(face(f_note)));
+        lv_obj_align(text, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 0));
+
+        if (state == 1) {
+            auto* keys = lv_label_create(band);
+            lv_label_set_text(keys, g_jobs_action == JobsAction::DeleteTAS
+                                        ? "Y delete    N cancel"
+                                        : "Y apply    N cancel");
+            lv_obj_set_style_text_font(keys, face(f_note), 0);
+            lv_obj_set_style_text_color(keys, p.text_secondary, 0);
+            lv_obj_align(keys, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 1));
+        }
         return;
     }
 
@@ -252,9 +438,15 @@ void JobsScreen::render() {
     const lv_color_t id_colour = live ? p.text : p.text_disabled;
     const int count = static_cast<int>(g_rows.size());
 
-    for (int row = 0; row < kJobRowsVisible && row < count; ++row) {
+    // The band here is 24 px, not the list pages' 34: it carries one line.
+    constexpr int kJobBand = 24;
+    int visible = (kContentHeight - kListTop - (state != 0 ? kJobBand : 0)) / kListPitch;
+    if (count > visible) {
+        --visible;  // the last line says how many more there are
+    }
+    for (int row = 0; row < visible && row < count; ++row) {
         const Row& job = g_rows[static_cast<std::size_t>(row)];
-        const int y = 22 + row * kRowPitch;
+        const int y = kListTop + row * kListPitch;
 
         char id_text[16];
         std::snprintf(id_text, sizeof(id_text), "job %d", job.id);
@@ -278,14 +470,14 @@ void JobsScreen::render() {
         lv_obj_align(name, LV_ALIGN_TOP_LEFT, metric::kGutter + 52, y);
     }
 
-    if (count > kJobRowsVisible) {
+    if (count > visible) {
         char more[32];
-        std::snprintf(more, sizeof(more), "+%d more", count - kJobRowsVisible);
+        std::snprintf(more, sizeof(more), "+%d more", count - visible);
         auto* m = lv_label_create(content_);
         lv_label_set_text(m, more);
         lv_obj_set_style_text_font(m, face(f_note), 0);
         lv_obj_set_style_text_color(m, p.text_disabled, 0);
-        lv_obj_align(m, LV_ALIGN_TOP_LEFT, metric::kGutter, 22 + kJobRowsVisible * kRowPitch);
+        lv_obj_align(m, LV_ALIGN_TOP_LEFT, metric::kGutter, kListTop + visible * kListPitch);
     }
 
     // --- the band ----------------------------------------------------------
@@ -305,10 +497,9 @@ void JobsScreen::render() {
             break;
     }
 
-    constexpr int kBandHeight = 24;
     auto* band = lv_obj_create(content_);
     lv_obj_remove_style_all(band);
-    lv_obj_set_size(band, kScreenWidth, kBandHeight);
+    lv_obj_set_size(band, kScreenWidth, kJobBand);
     lv_obj_set_style_bg_color(band, p.surface, 0);
     lv_obj_set_style_bg_opa(band, LV_OPA_COVER, 0);
     lv_obj_set_style_border_color(band, p.border, 0);

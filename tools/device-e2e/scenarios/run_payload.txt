@@ -1,0 +1,25 @@
+# Start a real payload, watch it on Jobs, stop it with S.
+# Only ever runs with no computer on the gadget, so nothing is typed anywhere.
+require-no-computer
+launch
+key tab
+key tab
+key x
+key x
+shot pay_cursor
+key enter
+shot pay_confirm
+key y
+wait 1500
+shot pay_started
+expect-change pay_confirm pay_started  Y starts the payload and says what happened
+key tab
+key tab
+wait 2500
+shot jobs_running
+key s
+wait 1500
+shot jobs_stopped
+expect-change jobs_running jobs_stopped  S stops the running job
+expect-running
+quit

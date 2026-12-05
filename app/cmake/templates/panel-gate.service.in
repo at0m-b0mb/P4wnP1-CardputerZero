@@ -1,0 +1,13 @@
+[Unit]
+Description=@APP_DISPLAY_NAME@ auto-start trigger
+# Fired by the companion .timer unit shortly after the user session starts.
+
+[Service]
+Type=oneshot
+# Check whether the P4wnP1 engine is reachable. If it is, start the panel
+# (which takes over the framebuffer from APPLaunch). If not, do nothing and
+# let APPLaunch stay -- the user gets the normal launcher.
+ExecStart=/bin/sh -c '\
+    if curl -sf --max-time 2 http://127.0.0.1:8000/ >/dev/null 2>&1; then \
+        /usr/bin/systemctl --user start @PROJECT_NAME@.service; \
+    fi'

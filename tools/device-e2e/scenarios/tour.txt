@@ -1,0 +1,88 @@
+# Every page, and the arrow keys exactly as an operator presses them.
+# On this keyboard the arrows are a layer on F (up) Z (left) X (down) C (right):
+# without Fn those keys send the letters, with Fn they send KEY_UP etc.
+# `launch` always closes and reopens the panel, so this starts on Status.
+# Nothing here deploys or runs anything: every confirm band is answered N.
+launch
+expect-running
+shot p1_status
+key c
+shot p1_status_c
+expect-change p1_status p1_status_c  Status: C (right arrow, no Fn) moves the highlight
+key f
+shot p1_status_f
+expect-change p1_status_c p1_status_f  Status: F (up arrow, no Fn) moves the highlight
+key tab
+shot p2_cable
+key x
+shot p2_cable_x
+expect-change p2_cable p2_cable_x  Cable: X (down arrow, no Fn) moves the cursor
+key down
+shot p2_cable_down
+expect-change p2_cable_x p2_cable_down  Cable: Fn+down moves the cursor
+key f
+shot p2_cable_f
+expect-change p2_cable_down p2_cable_f  Cable: F (up arrow, no Fn) moves the cursor
+key enter
+shot p2_cable_enter
+expect-change p2_cable_f p2_cable_enter  Cable: Enter asks before deploying
+key n
+shot p2_cable_n
+expect-same p2_cable_f p2_cable_n  Cable: N cancels the deploy
+key tab
+shot p3_payloads
+key h
+shot help_payloads
+expect-change p3_payloads help_payloads  H opens help on Payloads
+key esc
+shot p3_payloads_back
+expect-same p3_payloads p3_payloads_back  ESC closes help and stays on Payloads
+key x
+shot p3_payloads_x
+expect-change p3_payloads p3_payloads_x  Payloads: X (down arrow, no Fn) moves the cursor
+key x
+key x
+key x
+key x
+shot p3_payloads_scrolled
+expect-change p3_payloads_x p3_payloads_scrolled  Payloads: the list scrolls past row 5
+key enter
+shot p3_payloads_enter
+expect-change p3_payloads_scrolled p3_payloads_enter  Payloads: Enter asks before running
+key n
+shot p3_payloads_n
+expect-same p3_payloads_scrolled p3_payloads_n  Payloads: N cancels and leaves the list as it was
+key tab
+shot p4_loadouts
+key x
+shot p4_loadouts_x
+expect-change p4_loadouts p4_loadouts_x  Loadouts: X moves the cursor (it no longer arms Delete)
+key backspace
+shot p4_loadouts_del
+expect-change p4_loadouts_x p4_loadouts_del  Loadouts: Del asks before deleting
+key n
+shot p4_loadouts_n
+expect-same p4_loadouts_x p4_loadouts_n  Loadouts: N cancels the delete
+key enter
+shot p4_loadouts_enter
+expect-change p4_loadouts_n p4_loadouts_enter  Loadouts: Enter asks before applying
+key n
+shot p4_loadouts_enter_n
+expect-same p4_loadouts_n p4_loadouts_enter_n  Loadouts: N cancels the apply
+key tab
+shot p5_jobs
+key tab
+shot p6_system
+key x
+shot p6_system_x
+expect-change p6_system p6_system_x  System: X moves the cursor
+key tab
+shot p7_network
+key tab
+shot p1_status_wrap
+key h
+shot help_status
+expect-change p1_status_wrap help_status  H opens help
+key esc
+expect-running
+quit

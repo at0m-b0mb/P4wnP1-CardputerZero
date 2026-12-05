@@ -42,8 +42,29 @@ clang++ -std=c++17 -Wall -Wextra -I"$JSON" \
   src/service/catalog.cpp tests/test_catalog.cpp -o "$OUT/catalog"
 run "stored items and jobs" "$OUT/catalog"
 
+clang++ -std=c++17 -Wall -Wextra tests/test_keymap.cpp -o "$OUT/keymap"
+run "keyboard map" "$OUT/keymap"
+
+clang++ -std=c++17 -Wall -Wextra src/service/usb_link.cpp tests/test_usb_link.cpp -o "$OUT/usblink"
+run "usb link" "$OUT/usblink"
+
+clang++ -std=c++17 -Wall -Wextra src/service/script_names.cpp tests/test_script_names.cpp -o "$OUT/scriptnames"
+run "job script names" "$OUT/scriptnames"
+
+clang++ -std=c++17 -Wall -Wextra \
+  src/service/creds_source.cpp tests/test_creds_source.cpp -o "$OUT/creds"
+run "first-run creds parsing" "$OUT/creds"
+
+clang++ -std=c++17 -Wall -Wextra \
+  src/view/qr_payload.cpp tests/test_qr_payload.cpp -o "$OUT/qr"
+run "wifi qr payload" "$OUT/qr"
+
+clang++ -std=c++17 -Wall -Wextra \
+  src/app/application_config.cpp tests/test_application_config.cpp -o "$OUT/appcfg"
+run "application config" "$OUT/appcfg"
+
 clang++ -std=c++17 -Wall -Wextra -I"$JSON" \
-  src/service/status_parse.cpp src/service/catalog.cpp src/service/rpc_client.cpp \
+  src/service/status_parse.cpp src/service/catalog.cpp src/service/rpc_client.cpp src/service/script_names.cpp \
   tests/test_rpc_integration.cpp \
   -lcurl -o "$OUT/rpc"
 printf 'test-token-not-a-real-credential' > "$OUT/good.token"

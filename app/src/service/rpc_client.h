@@ -141,6 +141,96 @@ public:
     // this one. Harmless, so it is not confirmed.
     ActionOutcome set_led_blink(int count);
 
+    // --- Wi-Fi / Network page --------------------------------------------
+    //
+    // The Network page is modelled on the upstream P4wnP1 web console's
+    // Wi-Fi tab: it shows what the radio is doing right now, lists the
+    // Wi-Fi configurations stored on the device, and lets the operator
+    // switch between them. When the deployed config is an AP, it also
+    // shows the SSID+PSK and a WPA QR so a phone joins by scanning.
+    struct WifiInfo {
+        bool ok = false;
+        std::string current_mode;   // engine's own word ("AP_UP", "STA_CONNECTED", ...)
+        std::string current_ssid;   // whatever the radio is currently on
+        std::string ap_ssid;        // what WOULD be broadcast if armed as AP
+        std::string ap_psk;         // the PSK that pairs with it
+        int channel = 6;
+        bool ap_active = false;     // true iff current_mode begins with "AP"
+    };
+    WifiInfo fetch_wifi_info();
+
+    // The stored Wi-Fi templates ("ws_"-prefixed in the engine's datastore).
+    // These are WHAT the Network page lists -- separate from the master
+    // templates on the Loadouts page, which bundle USB + Wi-Fi + reflex
+    // state.
+    Listing list_wifi_templates();
+
+    // Apply a stored template by name. The engine reads the stored
+    // WiFiSettings and deploys it, so this is one call and survives a
+    // reboot. Returns the service's own refusal in words on failure.
+    ActionOutcome deploy_wifi_template(const std::string& name);
+
+    // Delete a stored template. Guarded on the UI side with a confirm band;
+    // the RPC itself is immediate and cannot be undone.
+    ActionOutcome delete_wifi_template(const std::string& name);
+
+    // --- Bluetooth / page 8 ------------------------------------------------
+    //
+    // The engine's BT subsystem: a controller (the radio hardware), stored
+    // configurations (naming a bundle of controller + agent settings), and
+    // the ability to deploy or delete them. The panel cannot build a new BT
+    // config from scratch -- that is the web console's job -- but it can list
+    // and switch between stored ones on the go.
+    struct BluetoothInfo {
+        bool ok = false;
+        bool available = false;     // is_available from the controller
+        bool powered = false;
+        bool discoverable = false;
+        bool low_energy = false;
+        bool nap = false;           // network access point role
+        std::string name;           // human name the controller advertises
+        std::string address_hex;    // "AA:BB:CC:DD:EE:FF"
+    };
+    BluetoothInfo fetch_bluetooth_info();
+
+    Listing list_bluetooth_stored();
+    ActionOutcome deploy_bluetooth_stored(const std::string& name);
+    ActionOutcome delete_bluetooth_stored(const std::string& name);
+
+    // --- DB backup / restore (System page) ---------------------------------
+    //
+    // The service's own datastore. A backup is a name, and the service writes
+    // the dump; a restore replaces the live data. Both are confirmed on screen.
+    Listing list_db_backups();
+    ActionOutcome db_backup(const std::string& name);
+    ActionOutcome db_restore(const std::string& name);
+
+    // --- Stored USB settings -------------------------------------------------
+    Listing list_stored_usb_settings();
+    ActionOutcome deploy_stored_usb_settings(const std::string& name);
+
+    // --- Stored Ethernet interface settings -----------------------------------
+    Listing list_stored_ethernet_settings();
+    ActionOutcome deploy_stored_ethernet_settings(const std::string& name);
+    ActionOutcome delete_stored_ethernet_settings(const std::string& name);
+
+    // --- Bash scripts (informational) --------------------------------------
+    Listing list_bash_scripts();
+
+    // --- Trigger-action sets -----------------------------------------------
+    Listing list_stored_trigger_action_sets();
+
+    struct DeployedTAS {
+        bool ok = false;
+        std::string name;
+        int trigger_count = 0;
+        int active_count = 0;
+    };
+    DeployedTAS fetch_deployed_trigger_action_set();
+
+    ActionOutcome deploy_stored_trigger_action_sets(const std::string& name);
+    ActionOutcome delete_stored_trigger_action_sets(const std::string& name);
+
     const std::string& base_url() const { return base_url_; }
     void set_timeout_ms(long ms) { timeout_ms_ = ms; }
 

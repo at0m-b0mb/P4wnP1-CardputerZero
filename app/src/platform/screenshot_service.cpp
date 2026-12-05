@@ -135,6 +135,44 @@ bool write_png(const std::filesystem::path& path,
     return true;
 }
 
+// Alpha-composite `over` onto `base` in place (both ARGB8888, same size). Used
+// to fold the top layer -- where overlays like the help popup, the first-run
+// walkthrough and toasts live -- onto the screen snapshot, so a capture matches
+// what is actually on the display rather than just the loaded screen.
+void composite_over(lv_draw_buf_t* base, const lv_draw_buf_t* over) {
+    if (!base || !over) {
+        return;
+    }
+    if (base->header.w != over->header.w || base->header.h != over->header.h) {
+        return;
+    }
+    const uint32_t width = base->header.w;
+    const uint32_t height = base->header.h;
+    for (uint32_t y = 0; y < height; ++y) {
+        uint8_t* base_row = base->data + static_cast<std::size_t>(y) * base->header.stride;
+        const uint8_t* over_row = over->data + static_cast<std::size_t>(y) * over->header.stride;
+        for (uint32_t x = 0; x < width; ++x) {
+            uint8_t* bp = base_row + static_cast<std::size_t>(x) * 4U;
+            const uint8_t* op = over_row + static_cast<std::size_t>(x) * 4U;
+            const uint8_t alpha = op[3];
+            if (alpha == 0) {
+                continue;
+            }
+            if (alpha == 255) {
+                bp[0] = op[0];
+                bp[1] = op[1];
+                bp[2] = op[2];
+                bp[3] = 255;
+                continue;
+            }
+            for (int k = 0; k < 3; ++k) {
+                bp[k] = static_cast<uint8_t>((op[k] * alpha + bp[k] * (255 - alpha)) / 255);
+            }
+            bp[3] = 255;
+        }
+    }
+}
+
 } // namespace
 
 CaptureResult capture_active_screen() {
@@ -158,6 +196,15 @@ CaptureResult capture_active_screen() {
     if (!snapshot) {
         result.error = "LVGL snapshot failed";
         return result;
+    }
+
+    // Fold in anything on the top layer (help popup, first-run walkthrough,
+    // toasts). On an ordinary page the top layer is empty and this is a no-op.
+    if (lv_obj_t* top = lv_layer_top(); top && lv_obj_get_child_count(top) > 0) {
+        if (lv_draw_buf_t* overlay = lv_snapshot_take(top, LV_COLOR_FORMAT_ARGB8888)) {
+            composite_over(snapshot, overlay);
+            lv_draw_buf_destroy(overlay);
+        }
     }
 
     result.success = write_png(path, snapshot, result.error);

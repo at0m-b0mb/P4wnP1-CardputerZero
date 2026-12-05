@@ -30,6 +30,8 @@ public:
     void show_loadouts_screen();
     void show_jobs_screen();
     void show_system_screen();
+    void show_network_screen();
+    void show_bluetooth_screen();
     void request_page(model::AppPage page);
     void flush_requested_page();
     lv_obj_t* current_screen() const;

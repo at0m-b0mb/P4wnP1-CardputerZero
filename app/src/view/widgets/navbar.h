@@ -30,6 +30,10 @@ private:
     void create_icon_buttons();
     void create_shortcut_hints();
     void update_icon_buttons();
+    // Draw the keyboard focus ring on the selected Status-screen icon. No-op
+    // while the shortcut hint bar is showing (the sub-pages have their own
+    // cursor on the content, not on this row).
+    void update_nav_focus();
 
     static void toggle_theme_cb(lv_event_t* event);
     static void toggle_page_cb(lv_event_t* event);
@@ -39,15 +43,17 @@ private:
     static void show_info_cb(lv_event_t* event);
     static void request_quit_cb(lv_event_t* event);
     static void update_icons_cb(lv_observer_t* observer, lv_subject_t* subject);
+    static void update_focus_cb(lv_observer_t* observer, lv_subject_t* subject);
 
     viewmodel::BaseViewModel& view_model_;
     app::AssetManager& assets_;
     std::array<std::unique_ptr<IconButton>, 5> icon_buttons_;
-    std::array<lv_obj_t*, 3> shortcut_key_labels_{};
+    std::array<lv_obj_t*, 4> shortcut_key_labels_{};
     lv_font_t* icon_font_{nullptr};
     lv_obj_t* shortcut_bar_{nullptr};
     lv_observer_t* page_observer_{nullptr};
     lv_observer_t* theme_observer_{nullptr};
+    lv_observer_t* nav_cursor_observer_{nullptr};
 };
 
 } // namespace view::widgets

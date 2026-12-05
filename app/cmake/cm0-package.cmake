@@ -28,6 +28,40 @@ if(APP_INSTALL_SYSTEMD_SERVICE)
         "${APP_GENERATED_DIR}/${PROJECT_NAME}.service"
         @ONLY
     )
+    # The handoff path+oneshot: mirror the engine token to the panel user and
+    # hand the first-run credentials down. One mechanism, both jobs.
+    configure_file(
+        "${CMAKE_CURRENT_LIST_DIR}/templates/panel-handoff.service.in"
+        "${APP_GENERATED_DIR}/${PROJECT_NAME}-handoff.service"
+        @ONLY
+    )
+    configure_file(
+        "${CMAKE_CURRENT_LIST_DIR}/templates/panel-handoff.path.in"
+        "${APP_GENERATED_DIR}/${PROJECT_NAME}-handoff.path"
+        @ONLY
+    )
+    configure_file(
+        "${CMAKE_CURRENT_LIST_DIR}/templates/sharehotspot.service.in"
+        "${APP_GENERATED_DIR}/${PROJECT_NAME}-sharehotspot.service"
+        @ONLY
+    )
+    # User-session units: the panel itself, and the auto-start gate that
+    # watches for the engine token and starts the panel when P4wnP1 is up.
+    configure_file(
+        "${CMAKE_CURRENT_LIST_DIR}/templates/panel-user.service.in"
+        "${APP_GENERATED_DIR}/user/${PROJECT_NAME}.service"
+        @ONLY
+    )
+    configure_file(
+        "${CMAKE_CURRENT_LIST_DIR}/templates/panel-gate.timer.in"
+        "${APP_GENERATED_DIR}/user/${PROJECT_NAME}-gate.timer"
+        @ONLY
+    )
+    configure_file(
+        "${CMAKE_CURRENT_LIST_DIR}/templates/panel-gate.service.in"
+        "${APP_GENERATED_DIR}/user/${PROJECT_NAME}-gate.service"
+        @ONLY
+    )
 endif()
 
 install(TARGETS ${PROJECT_NAME}
@@ -36,6 +70,9 @@ install(TARGETS ${PROJECT_NAME}
 
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/config/p4wnp1_panel.conf"
     DESTINATION "/etc"
+)
+install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/config/sharehotspot.conf"
+    DESTINATION "/etc/${PROJECT_NAME}"
 )
 
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/assets/audio/"
@@ -63,6 +100,34 @@ install(FILES "${APP_GENERATED_DIR}/${PROJECT_NAME}.desktop"
 if(APP_INSTALL_SYSTEMD_SERVICE)
     install(FILES "${APP_GENERATED_DIR}/${PROJECT_NAME}.service"
         DESTINATION "${CMAKE_INSTALL_LIBDIR}/systemd/system"
+    )
+    install(FILES
+        "${APP_GENERATED_DIR}/${PROJECT_NAME}-handoff.service"
+        "${APP_GENERATED_DIR}/${PROJECT_NAME}-handoff.path"
+        "${APP_GENERATED_DIR}/${PROJECT_NAME}-sharehotspot.service"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/systemd/system"
+    )
+    # The root helper the handoff units run. /usr/libexec/<project>/handoff,
+    # matching the ExecStart in the generated service unit.
+    install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/handoff.sh"
+        DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/${PROJECT_NAME}"
+        RENAME "handoff"
+    )
+    install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/launch.sh"
+        DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/${PROJECT_NAME}"
+        RENAME "launch"
+    )
+    install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/share-hotspot.sh"
+        DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/${PROJECT_NAME}"
+        RENAME "share-hotspot"
+    )
+    # User-session units live beside the system APPLaunch.service in
+    # /usr/lib/systemd/user/ so they participate in the same session manager.
+    install(FILES
+        "${APP_GENERATED_DIR}/user/${PROJECT_NAME}.service"
+        "${APP_GENERATED_DIR}/user/${PROJECT_NAME}-gate.timer"
+        "${APP_GENERATED_DIR}/user/${PROJECT_NAME}-gate.service"
+        DESTINATION "${CMAKE_INSTALL_LIBDIR}/systemd/user"
     )
 endif()
 
@@ -130,6 +195,18 @@ else()
     set(CPACK_DEBIAN_PACKAGE_DEPENDS "${APP_DEBIAN_DEPENDS}")
 endif()
 
+# Runtime dependencies the scripts need but the binary does not link against,
+# so shlibdeps will never discover them. Without these a fresh-image install
+# would have the panel but no way to run the hotspot or manage interfaces.
+set(CPACK_DEBIAN_PACKAGE_DEPENDS_EXTRA
+    "iw, hostapd, dnsmasq-base, iptables, network-manager, curl, systemd")
+if(CPACK_DEBIAN_PACKAGE_DEPENDS AND NOT "${CPACK_DEBIAN_PACKAGE_DEPENDS}" STREQUAL "")
+    set(CPACK_DEBIAN_PACKAGE_DEPENDS
+        "${CPACK_DEBIAN_PACKAGE_DEPENDS}, ${CPACK_DEBIAN_PACKAGE_DEPENDS_EXTRA}")
+else()
+    set(CPACK_DEBIAN_PACKAGE_DEPENDS "${CPACK_DEBIAN_PACKAGE_DEPENDS_EXTRA}")
+endif()
+
 # The engine, as a Recommends rather than a Depends.
 #
 # This package is the FACE: it speaks HTTP RPC to a P4wnP1 service on :8000 and
@@ -166,6 +243,7 @@ configure_file(
 # which is the gap 0.3.1 had to correct in the README.
 set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA
     "${APP_GENERATED_DIR}/conffiles"
+    "${CMAKE_CURRENT_SOURCE_DIR}/packaging/postinst"
     "${CMAKE_CURRENT_SOURCE_DIR}/packaging/prerm"
     "${CMAKE_CURRENT_SOURCE_DIR}/packaging/postrm")
 

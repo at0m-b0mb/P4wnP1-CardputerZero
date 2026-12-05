@@ -183,35 +183,14 @@ void key_event_cb(lv_event_t* event) {
 }
 
 #if !USE_DESKTOP
+static_assert(keymap::kUp == LV_KEY_UP && keymap::kDown == LV_KEY_DOWN &&
+              keymap::kLeft == LV_KEY_LEFT && keymap::kRight == LV_KEY_RIGHT &&
+              keymap::kEsc == LV_KEY_ESC && keymap::kDel == LV_KEY_DEL &&
+              keymap::kEnter == LV_KEY_ENTER,
+              "keymap.h mirrors LVGL key codes");
+
 uint32_t map_evdev_key(uint16_t code) {
-    switch (code) {
-        case KEY_ESC:
-            return LV_KEY_ESC;
-        case KEY_LEFT:
-            return LV_KEY_LEFT;
-        case KEY_RIGHT:
-            return LV_KEY_RIGHT;
-        case KEY_Z:
-            return 'z';
-        case KEY_C:
-            return 'c';
-        case KEY_4:
-            return '4';
-        case KEY_5:
-            return '5';
-        case KEY_6:
-            return '6';
-        case KEY_7:
-            return '7';
-        case KEY_8:
-            return '8';
-        case KEY_SYSRQ:
-            return kKeyPrintScreen;
-        case KEY_HELP:
-            return kKeyHelp;
-        default:
-            return 0;
-    }
+    return keymap::translate(code);
 }
 
 bool has_nav_keys(int fd) {
@@ -225,7 +204,9 @@ bool has_nav_keys(int fd) {
         return (key_bits[code / bits_per_word] & (1UL << (code % bits_per_word))) != 0;
     };
 
-    return has_key(KEY_ESC) || has_key(KEY_LEFT) || has_key(KEY_RIGHT) || has_key(KEY_Z) ||
+    return has_key(KEY_ESC) || has_key(KEY_LEFT) || has_key(KEY_RIGHT) || has_key(KEY_UP) ||
+           has_key(KEY_DOWN) || has_key(KEY_ENTER) || has_key(KEY_SPACE) || has_key(KEY_TAB) ||
+           has_key(KEY_Z) ||
            has_key(KEY_C) || has_key(KEY_4) || has_key(KEY_5) || has_key(KEY_6) ||
            has_key(KEY_7) || has_key(KEY_8) || has_key(KEY_SYSRQ) || has_key(KEY_HELP);
 }

@@ -12,6 +12,25 @@ set -e
 
 case "$1" in
     remove|deconfigure|upgrade)
+        # Stop and disable the token/creds handoff unit. Left enabled it would
+        # keep trying to mirror a token for a panel that is going away.
+        if [ -d /run/systemd/system ]; then
+            systemctl disable --now p4wnp1_panel-handoff.path >/dev/null 2>&1 || true
+            systemctl stop p4wnp1_panel-sharehotspot.service >/dev/null 2>&1 || true
+
+            # Tear down the user-session auto-start gate and the panel itself.
+            systemctl --global disable p4wnp1_panel-gate.timer >/dev/null 2>&1 || true
+            for uid_dir in /run/user/*; do
+                uid="$(basename "$uid_dir")"
+                if [ "$uid" -ge 1000 ] 2>/dev/null; then
+                    su - "#${uid}" -c '
+                        export XDG_RUNTIME_DIR="/run/user/'"$uid"'"
+                        systemctl --user stop p4wnp1_panel.service 2>/dev/null
+                        systemctl --user disable --now p4wnp1_panel-gate.timer 2>/dev/null
+                    ' 2>/dev/null || true
+                fi
+            done
+        fi
         if [ -x /usr/bin/p4wnp1_panel ]; then
             # Never fail the removal over this. A package that cannot be
             # removed is a worse problem than a service left stopped, and the

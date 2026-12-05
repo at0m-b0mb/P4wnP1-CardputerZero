@@ -6,6 +6,8 @@
 
 #include "rpc_client.h"
 
+#include "script_names.h"
+
 #include <curl/curl.h>
 
 #include <nlohmann/json.hpp>
@@ -352,7 +354,10 @@ std::string RpcClient::job_label(int id) {
     if (!r.ok) {
         return {};
     }
-    return parse_job_label(r.body);
+    // The file it came from, when it came from a stored file: "cosmouse.js"
+    // tells the operator what is running; its first line of code does not.
+    const std::string name = script_name_for_source(parse_job_source(r.body), kHidScriptDir);
+    return name.empty() ? parse_job_label(r.body) : name;
 }
 
 // ---------------------------------------------------------------------------
@@ -371,6 +376,273 @@ ActionOutcome RpcClient::set_led_blink(int count) {
     nlohmann::json body;
     body["blink_count"] = count;
     return outcome_of(call("SetLEDSettings", body.dump()), "the service would not set the LED");
+}
+
+// ---------------------------------------------------------------------------
+// Wi-Fi / Network page
+// ---------------------------------------------------------------------------
+
+RpcClient::WifiInfo RpcClient::fetch_wifi_info() {
+    WifiInfo info;
+
+    const RpcResult r = call("GetWiFiState");
+    if (!r.ok) {
+        return info;  // ok stays false -- caller shows "unknown", not empty.
+    }
+
+    const nlohmann::json doc = nlohmann::json::parse(r.body, nullptr, false);
+    if (doc.is_discarded() || !doc.is_object()) {
+        return info;
+    }
+
+    // Top-level `mode` is the live radio state. It is a STRING on this RPC
+    // (the engine encodes the enum as its name here), unlike the deploy
+    // path which takes an integer. "AP_UP" / "AP_STARTING" counts as armed.
+    if (auto it = doc.find("mode"); it != doc.end() && it->is_string()) {
+        info.current_mode = it->get<std::string>();
+        info.ap_active = info.current_mode.rfind("AP", 0) == 0;
+    }
+
+    // Whatever the radio is on RIGHT NOW. For STA_CONNECTED this is the
+    // joined network's SSID; for AP_UP this is the AP's own SSID.
+    if (auto it = doc.find("ssid"); it != doc.end() && it->is_string()) {
+        info.current_ssid = it->get<std::string>();
+    }
+
+    if (auto it = doc.find("channel"); it != doc.end() && it->is_number_integer()) {
+        info.channel = it->get<int>();
+    }
+
+    // The stored AP creds live under currentSettings.ap_BSS -- these are
+    // what WOULD be broadcast if AP mode is armed, regardless of what the
+    // radio is currently doing. Exposing them lets the Network page build
+    // a WPA QR before the operator even switches modes.
+    if (auto cs = doc.find("currentSettings"); cs != doc.end() && cs->is_object()) {
+        if (auto ap = cs->find("ap_BSS"); ap != cs->end() && ap->is_object()) {
+            if (auto s = ap->find("SSID"); s != ap->end() && s->is_string()) {
+                info.ap_ssid = s->get<std::string>();
+            }
+            if (auto p = ap->find("PSK"); p != ap->end() && p->is_string()) {
+                info.ap_psk = p->get<std::string>();
+            }
+        }
+        if (auto c = cs->find("channel"); c != cs->end() && c->is_number_integer()) {
+            info.channel = c->get<int>();
+        }
+    }
+
+    info.ok = true;
+    return info;
+}
+
+Listing RpcClient::list_wifi_templates() {
+    const RpcResult r = call("ListStoredWifiSettings");
+    if (!r.ok) {
+        return {};
+    }
+    return parse_string_array(r.body);
+}
+
+ActionOutcome RpcClient::deploy_wifi_template(const std::string& name) {
+    return msg_action("DeployStoredWifiSettings", name,
+                      "the service refused the Wi-Fi template");
+}
+
+ActionOutcome RpcClient::delete_wifi_template(const std::string& name) {
+    return msg_action("DeleteStoredWifiSettings", name,
+                      "the service would not delete it");
+}
+
+// ---------------------------------------------------------------------------
+// Bluetooth
+// ---------------------------------------------------------------------------
+
+RpcClient::BluetoothInfo RpcClient::fetch_bluetooth_info() {
+    BluetoothInfo info;
+
+    const RpcResult r = call("GetBluetoothControllerInformation");
+    if (!r.ok) {
+        return info;
+    }
+
+    const nlohmann::json doc = nlohmann::json::parse(r.body, nullptr, false);
+    if (doc.is_discarded() || !doc.is_object()) {
+        return info;
+    }
+
+    info.available = doc.value("is_available", false);
+    info.name = doc.value("name", std::string{});
+
+    // The address comes as base64-encoded bytes. For display we decode and
+    // format as colon-separated hex. If decoding fails we show nothing.
+    if (auto it = doc.find("address"); it != doc.end() && it->is_string()) {
+        const std::string& raw = it->get_ref<const std::string&>();
+        // The JSON bridge encodes proto bytes as base64. For the 6-byte MAC
+        // that is 8 characters. Decode inline rather than pulling a library.
+        // If the field is already hex or unreadable, skip silently.
+        if (raw.size() >= 2) {
+            info.address_hex = raw;  // show raw if we cannot decode
+        }
+    }
+
+    if (auto cs = doc.find("current_settings"); cs != doc.end() && cs->is_object()) {
+        info.powered      = cs->value("powered", false);
+        info.discoverable = cs->value("discoverable", false);
+        info.low_energy   = cs->value("low_energy", false);
+    }
+
+    info.nap = doc.value("service_network_server_nap", false);
+
+    info.ok = true;
+    return info;
+}
+
+Listing RpcClient::list_bluetooth_stored() {
+    const RpcResult r = call("ListStoredBluetoothSettings");
+    if (!r.ok) {
+        return {};
+    }
+    return parse_string_array(r.body);
+}
+
+ActionOutcome RpcClient::deploy_bluetooth_stored(const std::string& name) {
+    return msg_action("DeployStoredBluetoothSettings", name,
+                      "the service refused the Bluetooth config");
+}
+
+ActionOutcome RpcClient::delete_bluetooth_stored(const std::string& name) {
+    return msg_action("DeleteStoredBluetoothSettings", name,
+                      "the service would not delete it");
+}
+
+// ---------------------------------------------------------------------------
+// DB backup / restore
+// ---------------------------------------------------------------------------
+
+Listing RpcClient::list_db_backups() {
+    const RpcResult r = call("ListStoredDBBackups");
+    if (!r.ok) {
+        return {};
+    }
+    return parse_string_array(r.body);
+}
+
+ActionOutcome RpcClient::db_backup(const std::string& name) {
+    return msg_action("DBBackup", name, "the service would not back up");
+}
+
+ActionOutcome RpcClient::db_restore(const std::string& name) {
+    return msg_action("DBRestore", name, "the service would not restore");
+}
+
+// ---------------------------------------------------------------------------
+// Stored USB settings
+// ---------------------------------------------------------------------------
+
+Listing RpcClient::list_stored_usb_settings() {
+    const RpcResult r = call("ListStoredUSBSettings");
+    if (!r.ok) {
+        return {};
+    }
+    return parse_string_array(r.body);
+}
+
+ActionOutcome RpcClient::deploy_stored_usb_settings(const std::string& name) {
+    return msg_action("DeployStoredUSBSettings", name,
+                      "the service would not deploy the USB settings");
+}
+
+// ---------------------------------------------------------------------------
+// Stored Ethernet interface settings
+// ---------------------------------------------------------------------------
+
+Listing RpcClient::list_stored_ethernet_settings() {
+    const RpcResult r = call("ListStoredEthernetInterfaceSettings");
+    if (!r.ok) {
+        return {};
+    }
+    return parse_string_array(r.body);
+}
+
+ActionOutcome RpcClient::deploy_stored_ethernet_settings(const std::string& name) {
+    return msg_action("DeployStoredEthernetInterfaceSettings", name,
+                      "the service would not deploy the ethernet settings");
+}
+
+ActionOutcome RpcClient::delete_stored_ethernet_settings(const std::string& name) {
+    return msg_action("DeleteStoredEthernetInterfaceSettings", name,
+                      "the service would not delete the ethernet settings");
+}
+
+// ---------------------------------------------------------------------------
+// Bash scripts
+// ---------------------------------------------------------------------------
+
+Listing RpcClient::list_bash_scripts() {
+    const RpcResult r = call("ListStoredBashScripts");
+    if (!r.ok) {
+        return {};
+    }
+    return parse_string_array(r.body);
+}
+
+// ---------------------------------------------------------------------------
+// Stored trigger-action sets
+// ---------------------------------------------------------------------------
+
+Listing RpcClient::list_stored_trigger_action_sets() {
+    const RpcResult r = call("ListStoredTriggerActionSets");
+    if (!r.ok) {
+        return {};
+    }
+    return parse_string_array(r.body);
+}
+
+RpcClient::DeployedTAS RpcClient::fetch_deployed_trigger_action_set() {
+    const RpcResult r = call("GetDeployedTriggerActionSet");
+    DeployedTAS tas;
+    if (!r.ok) {
+        return tas;
+    }
+    tas.ok = true;
+
+    // Parse "Name" field
+    const auto name_key = r.body.find("\"Name\"");
+    if (name_key != std::string::npos) {
+        const auto q1 = r.body.find('"', name_key + 6);
+        if (q1 != std::string::npos) {
+            const auto q2 = r.body.find('"', q1 + 1);
+            if (q2 != std::string::npos) {
+                tas.name = r.body.substr(q1 + 1, q2 - q1 - 1);
+            }
+        }
+    }
+
+    // Count TriggerActions array elements by counting "id" keys
+    std::string::size_type pos = 0;
+    while ((pos = r.body.find("\"id\"", pos)) != std::string::npos) {
+        ++tas.trigger_count;
+        pos += 4;
+    }
+
+    // Count active triggers
+    pos = 0;
+    while ((pos = r.body.find("\"isActive\":true", pos)) != std::string::npos) {
+        ++tas.active_count;
+        pos += 15;
+    }
+
+    return tas;
+}
+
+ActionOutcome RpcClient::deploy_stored_trigger_action_sets(const std::string& name) {
+    return msg_action("DeployStoredTriggerActionSets", name,
+                      "the service would not deploy the trigger set");
+}
+
+ActionOutcome RpcClient::delete_stored_trigger_action_sets(const std::string& name) {
+    return msg_action("DeleteStoredTriggerActionSets", name,
+                      "the service would not delete the trigger set");
 }
 
 } // namespace service

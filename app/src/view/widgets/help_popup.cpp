@@ -31,45 +31,67 @@ struct HelpRow {
 // the footer rather than being repeated in every table.
 
 constexpr std::array<HelpRow, 5> kStatusRows = {{
-    {"HOLD ESC / 4", "Exit"},
+    {"ARROWS", "Move the highlight"},
+    {"ENTER", "Use the lit icon"},
     {"TAB", "Next page"},
-    {"5", "Text weight"},
-    {"6", "Light / dark"},
-    {"7", "Version info"},
+    {"H", "This help, on any page"},
+    {"HOLD ESC", "Exit the app"},
 }};
 
 constexpr std::array<HelpRow, 5> kCableRows = {{
     {"UP / DOWN", "Move the cursor"},
-    {"LEFT / RIGHT", "Jump three rows"},
     {"SPACE", "Toggle a function"},
     {"ENTER", "Deploy (asks first)"},
+    {"L", "Load a stored USB preset"},
     {"Y / N", "Answer the question"},
 }};
 
-constexpr std::array<HelpRow, 4> kPayloadsRows = {{
+// The last row is the one thing a payload needs that no key gives it: the
+// device must face the target. In Host mode a job "starts" and types nothing.
+constexpr std::array<HelpRow, 5> kPayloadsRows = {{
     {"UP / DOWN", "Move the cursor"},
     {"ENTER", "Run it (asks first)"},
-    {"X", "Stop everything"},
+    {"S", "Stop everything"},
     {"Y / N", "Answer the question"},
+    {"USB", "SLAVE switch, right USB-C"},
 }};
 
 constexpr std::array<HelpRow, 5> kLoadoutsRows = {{
     {"UP / DOWN", "Move the cursor"},
     {"ENTER", "Apply the loadout"},
     {"B", "Apply it at boot"},
-    {"X", "Delete it"},
+    {"DEL", "Delete it (asks first)"},
     {"Y / N", "Answer the question"},
 }};
 
-constexpr std::array<HelpRow, 2> kJobsRows = {{
-    {"X", "Stop everything"},
-    {"", "This page refreshes itself"},
+constexpr std::array<HelpRow, 5> kJobsRows = {{
+    {"UP / DOWN", "Pick a trigger-action set"},
+    {"ENTER", "Apply it (asks first)"},
+    {"DEL", "Delete it (asks first)"},
+    {"S", "Stop all running jobs"},
+    {"Y / N", "Answer the question"},
 }};
 
 constexpr std::array<HelpRow, 3> kSystemRows = {{
     {"UP / DOWN", "Move the cursor"},
     {"ENTER", "Do the selected thing"},
     {"Y / N", "Answer the question"},
+}};
+
+constexpr std::array<HelpRow, 5> kNetworkRows = {{
+    {"UP / DOWN", "Pick a config"},
+    {"ENTER", "Apply it (asks first)"},
+    {"DEL", "Delete it (asks first)"},
+    {"E", "Switch WiFi / Ethernet"},
+    {"Y / N", "Answer the question"},
+}};
+
+constexpr std::array<HelpRow, 5> kBluetoothRows = {{
+    {"UP / DOWN", "Pick a stored config"},
+    {"ENTER", "Apply it (asks first)"},
+    {"DEL", "Delete it (asks first)"},
+    {"Y / N", "Answer the question"},
+    {"", "Save new configs from the web UI"},
 }};
 
 // What the badge calls each page, and which table it draws.
@@ -91,6 +113,10 @@ PageHelp help_for(model::AppPage page) {
             return {"JOBS", kJobsRows.data(), kJobsRows.size()};
         case model::AppPage::System:
             return {"SYSTEM", kSystemRows.data(), kSystemRows.size()};
+        case model::AppPage::Network:
+            return {"NETWORK", kNetworkRows.data(), kNetworkRows.size()};
+        case model::AppPage::Bluetooth:
+            return {"BLUETOOTH", kBluetoothRows.data(), kBluetoothRows.size()};
         case model::AppPage::Status:
         default:
             return {"STATUS", kStatusRows.data(), kStatusRows.size()};
@@ -177,7 +203,7 @@ void HelpPopup::build() {
     }
 
     footer_ = lv_label_create(panel_);
-    lv_label_set_text(footer_, "HELP / ESC  Close   PRSC  Screenshot");
+    lv_label_set_text(footer_, "Arrows are F Z X C, no Fn needed     H / ESC  close");
     lv_label_set_long_mode(footer_, LV_LABEL_LONG_CLIP);
     auto* footer_font = assets_.load_standard_font(10);
     lv_obj_set_style_text_font(footer_, footer_font ? footer_font : &lv_font_montserrat_10, 0);

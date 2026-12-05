@@ -10,8 +10,10 @@
 
 #include "application_config.h"
 #include "asset_manager.h"
+#include "creds_source.h"
 #include "help_popup.h"
 #include "logger.h"
+#include "onboarding.h"
 #include "linux_input.h"
 #include "screenshot_service.h"
 #include "screen_manager.h"
@@ -20,6 +22,8 @@
 #include "loadouts_screen.h"
 #include "jobs_screen.h"
 #include "system_screen.h"
+#include "network_screen.h"
+#include "bluetooth_screen.h"
 #include "base_viewmodel.h"
 #include "theme.h"
 #include "toast.h"
@@ -104,9 +108,13 @@ void persist_dark_mode_observer(lv_observer_t* observer, lv_subject_t* subject) 
     }
     persistence->last_dark_mode = dark_mode;
 
+    // Load-modify-save: both keys in [application] are rewritten from this
+    // struct, so read the current file first to carry setup_shown through
+    // rather than resetting it to its default on every theme toggle.
     ApplicationConfig config;
-    config.dark_mode = dark_mode;
     std::string error;
+    load_application_config(persistence->config_path, config, error);
+    config.dark_mode = dark_mode;
     if (save_application_config(persistence->config_path, config, error)) {
         LOG_INFO("saved config: {} (dark_mode={})",
                  persistence->config_path,
@@ -121,11 +129,21 @@ public:
     ShortcutController(viewmodel::BaseViewModel& view_model, AssetManager& assets)
         : view_model_(view_model),
           toast_(std::make_unique<view::widgets::Toast>(lv_layer_top(), view_model, assets)),
-          help_popup_(std::make_unique<view::widgets::HelpPopup>(lv_layer_top(), view_model, assets)) {
+          help_popup_(std::make_unique<view::widgets::HelpPopup>(lv_layer_top(), view_model, assets)),
+          onboarding_(std::make_unique<view::widgets::Onboarding>(lv_layer_top(), view_model, assets)) {
         toast_->build();
         help_popup_->build();
+        onboarding_->build();
         platform::set_global_key_listener(global_key_listener, this);
         platform::set_key_release_listener(key_release_listener, this);
+    }
+
+    void set_onboarding_finish(view::widgets::Onboarding::FinishFn on_finish) {
+        onboarding_->set_on_finish(std::move(on_finish));
+    }
+
+    void show_onboarding() {
+        onboarding_->show();
     }
 
     ~ShortcutController() {
@@ -157,6 +175,17 @@ private:
             return true;
         }
 
+        // First-run walkthrough owns the keyboard while it is up: steps advance
+        // on arrows/Enter, Esc skips. Everything else (help, Tab, page keys) is
+        // swallowed so a stray key cannot drive the screen behind it. Placed
+        // after the screenshot key so a step can still be captured.
+        if (onboarding_->visible()) {
+            if (!long_pressed) {
+                return onboarding_->handle_key(key);
+            }
+            return true;
+        }
+
         if (key == platform::kKeyHelp) {
             if (!long_pressed) {
                 toast_->hide();
@@ -177,6 +206,18 @@ private:
             return true;
         }
 
+        // Tab walks to the next page from anywhere: Status -> Cable ->
+        // Payloads -> Loadouts -> Jobs -> System -> back to Status. On a device
+        // with no pointer this is the single key that makes every page
+        // reachable -- without it the home row's "enter the tools" icon only
+        // ever reaches Cable and the four pages past it are stranded. ESC is
+        // the matching "back to home"; the two together are the whole
+        // page-to-page model the hint bars and help popup already promise.
+        if (key == '\t' && !long_pressed) {
+            view_model_.toggle_page();
+            return true;
+        }
+
         // Loadouts screen: deploy a stored bundle, pin one to boot, delete
         // one. All three pause on the same band, which is why the band
         // remembers WHICH it is asking about.
@@ -184,21 +225,25 @@ private:
             const int rows = screen::loadout_count();
             switch (key) {
                 case LV_KEY_UP:
-                    view_model_.move_gadget_cursor(-1, rows);
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(-1, rows);
                     return true;
                 case LV_KEY_DOWN:
-                    view_model_.move_gadget_cursor(1, rows);
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(1, rows);
                     return true;
                 case LV_KEY_ENTER:
-                    screen::arm_loadout_action(view_model_, screen::LoadoutAction::Deploy);
+                    if (view_model_.deploy_state() == 0 && rows > 0)
+                        screen::arm_loadout_action(view_model_, screen::LoadoutAction::Deploy);
                     return true;
                 case 'b':
                 case 'B':
-                    screen::arm_loadout_action(view_model_, screen::LoadoutAction::SetStartup);
+                    if (view_model_.deploy_state() == 0 && rows > 0)
+                        screen::arm_loadout_action(view_model_, screen::LoadoutAction::SetStartup);
                     return true;
-                case 'x':
-                case 'X':
-                    screen::arm_loadout_action(view_model_, screen::LoadoutAction::Delete);
+                case LV_KEY_DEL:
+                    if (view_model_.deploy_state() == 0 && rows > 0)
+                        screen::arm_loadout_action(view_model_, screen::LoadoutAction::Delete);
                     return true;
                 case 'y':
                 case 'Y':
@@ -219,14 +264,51 @@ private:
             }
         }
 
-        // Jobs screen: it polls itself, so the only key is "stop everything".
+        // Jobs screen: S stops all, Up/Down/Enter/Del manage stored TAS sets.
         if (view_model_.current_page() == model::AppPage::Jobs && !long_pressed) {
             switch (key) {
-                case 'x':
-                case 'X':
-                    // No confirmation: stopping only ever reduces what the
-                    // attached host is being told.
+                case 's':
+                case 'S':
                     screen::cancel_all_jobs(view_model_);
+                    return true;
+                case LV_KEY_UP:
+                    if (view_model_.deploy_state() == 0 &&
+                        screen::job_count() == 0) {
+                        view_model_.move_gadget_cursor(-1, screen::stored_tas_count());
+                    }
+                    return true;
+                case LV_KEY_DOWN:
+                    if (view_model_.deploy_state() == 0 &&
+                        screen::job_count() == 0) {
+                        view_model_.move_gadget_cursor(1, screen::stored_tas_count());
+                    }
+                    return true;
+                case LV_KEY_ENTER:
+                    if (view_model_.deploy_state() == 0 &&
+                        screen::job_count() == 0 &&
+                        screen::stored_tas_count() > 0) {
+                        screen::arm_deploy_tas(view_model_);
+                    }
+                    return true;
+                case LV_KEY_DEL:
+                case LV_KEY_BACKSPACE:
+                    if (view_model_.deploy_state() == 0 &&
+                        screen::job_count() == 0 &&
+                        screen::stored_tas_count() > 0) {
+                        screen::arm_delete_tas(view_model_);
+                    }
+                    return true;
+                case 'y':
+                case 'Y':
+                    if (view_model_.deploy_state() == 1) {
+                        view_model_.set_deploy_state(2);
+                        lv_refr_now(nullptr);
+                        if (screen::jobs_action() == screen::JobsAction::DeployTAS) {
+                            screen::confirm_deploy_tas(view_model_);
+                        } else if (screen::jobs_action() == screen::JobsAction::DeleteTAS) {
+                            screen::confirm_delete_tas(view_model_);
+                        }
+                    }
                     return true;
                 case 'n':
                 case 'N':
@@ -243,13 +325,16 @@ private:
         if (view_model_.current_page() == model::AppPage::System && !long_pressed) {
             switch (key) {
                 case LV_KEY_UP:
-                    view_model_.move_gadget_cursor(-1, screen::kSystemActionRows);
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(-1, screen::kSystemActionRows);
                     return true;
                 case LV_KEY_DOWN:
-                    view_model_.move_gadget_cursor(1, screen::kSystemActionRows);
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(1, screen::kSystemActionRows);
                     return true;
                 case LV_KEY_ENTER:
-                    screen::activate_system_row(view_model_);
+                    if (view_model_.deploy_state() == 0)
+                        screen::activate_system_row(view_model_);
                     return true;
                 case 'y':
                 case 'Y':
@@ -275,10 +360,12 @@ private:
             const int rows = screen::payload_count();
             switch (key) {
                 case LV_KEY_UP:
-                    view_model_.move_gadget_cursor(-1, rows);
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(-1, rows);
                     return true;
                 case LV_KEY_DOWN:
-                    view_model_.move_gadget_cursor(1, rows);
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(1, rows);
                     return true;
                 case LV_KEY_ENTER:
                     if (view_model_.deploy_state() == 0 && rows > 0) {
@@ -299,8 +386,8 @@ private:
                         view_model_.set_deploy_state(0);
                     }
                     return true;
-                case 'x':
-                case 'X':
+                case 's':
+                case 'S':
                     // Stop needs no confirmation: it only ever reduces what
                     // the attached host is being told.
                     screen::cancel_all_payloads(view_model_);
@@ -316,36 +403,57 @@ private:
         if (view_model_.current_page() == model::AppPage::Cable && !long_pressed) {
             switch (key) {
                 case LV_KEY_UP:
-                    view_model_.move_gadget_cursor(-1, screen::kGadgetRows);
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(-1, screen::kGadgetRows);
                     return true;
                 case LV_KEY_DOWN:
-                    view_model_.move_gadget_cursor(1, screen::kGadgetRows);
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(1, screen::kGadgetRows);
                     return true;
                 case LV_KEY_LEFT:
-                    view_model_.move_gadget_cursor(-3, screen::kGadgetRows);
+                    if (view_model_.deploy_state() == 1 &&
+                        screen::cable_action() == screen::CableAction::Preset) {
+                        screen::cycle_usb_preset(-1);
+                        view_model_.notify_deploy_state();
+                    } else if (view_model_.deploy_state() == 0) {
+                        view_model_.move_gadget_cursor(-3, screen::kGadgetRows);
+                    }
                     return true;
                 case LV_KEY_RIGHT:
-                    view_model_.move_gadget_cursor(3, screen::kGadgetRows);
+                    if (view_model_.deploy_state() == 1 &&
+                        screen::cable_action() == screen::CableAction::Preset) {
+                        screen::cycle_usb_preset(1);
+                        view_model_.notify_deploy_state();
+                    } else if (view_model_.deploy_state() == 0) {
+                        view_model_.move_gadget_cursor(3, screen::kGadgetRows);
+                    }
                     return true;
                 case ' ':
-                    view_model_.toggle_selected_gadget(screen::kGadgetRows);
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.toggle_selected_gadget(screen::kGadgetRows);
                     return true;
                 case LV_KEY_ENTER:
-                    // Refuse an over-budget composition here, with a reason,
-                    // rather than letting the service refuse it afterwards
-                    // with an arithmetic message and no indication of what to
-                    // turn off. The footer is already saying which it is.
                     if (view_model_.deploy_state() == 0 &&
                         !screen::selection_over_budget(view_model_)) {
-                        view_model_.set_deploy_state(1);  // ask first
+                        view_model_.set_deploy_state(1);
+                    }
+                    return true;
+                case 'l':
+                case 'L':
+                    if (view_model_.deploy_state() == 0) {
+                        screen::arm_usb_preset(view_model_);
                     }
                     return true;
                 case 'y':
                 case 'Y':
                     if (view_model_.deploy_state() == 1) {
                         view_model_.set_deploy_state(2);
-                        lv_refr_now(nullptr);  // show "Deploying..." before we block
-                        screen::deploy_selected(view_model_);
+                        lv_refr_now(nullptr);
+                        if (screen::cable_action() == screen::CableAction::Preset) {
+                            screen::confirm_usb_preset(view_model_);
+                        } else {
+                            screen::deploy_selected(view_model_);
+                        }
                     }
                     return true;
                 case 'n':
@@ -359,11 +467,153 @@ private:
             }
         }
 
+        // Network screen: Wi-Fi or Ethernet view, toggled by E. Each has a
+        // list with Deploy (Enter) and Delete (Del) confirm bands.
+        if (view_model_.current_page() == model::AppPage::Network && !long_pressed) {
+            const bool eth = screen::network_view() == screen::NetworkView::Ethernet;
+            const int rows = eth ? screen::ethernet_stored_count()
+                                 : screen::wifi_template_count();
+            const bool ap_up = !eth && screen::network_ap_active();
+            switch (key) {
+                case 'e':
+                case 'E':
+                    if (view_model_.deploy_state() == 0) {
+                        screen::toggle_network_view(view_model_);
+                    }
+                    return true;
+                case LV_KEY_UP:
+                    if (!ap_up && view_model_.deploy_state() == 0) {
+                        view_model_.move_gadget_cursor(-1, rows);
+                    }
+                    return true;
+                case LV_KEY_DOWN:
+                    if (!ap_up && view_model_.deploy_state() == 0) {
+                        view_model_.move_gadget_cursor(1, rows);
+                    }
+                    return true;
+                case LV_KEY_ENTER:
+                    if (view_model_.deploy_state() == 0) {
+                        if (eth) {
+                            if (rows > 0) screen::arm_ethernet_apply(view_model_);
+                        } else {
+                            if (ap_up || rows > 0) screen::arm_network_apply(view_model_);
+                        }
+                    }
+                    return true;
+                case LV_KEY_DEL:
+                case LV_KEY_BACKSPACE:
+                    if (view_model_.deploy_state() == 0 && !ap_up && rows > 0) {
+                        if (eth) screen::arm_ethernet_delete(view_model_);
+                        else     screen::arm_network_delete(view_model_);
+                    }
+                    return true;
+                case 'y':
+                case 'Y':
+                    if (view_model_.deploy_state() == 1) {
+                        view_model_.set_deploy_state(2);
+                        lv_refr_now(nullptr);
+                        if (eth) {
+                            if (screen::network_action() == screen::NetworkAction::Delete)
+                                screen::confirm_ethernet_delete(view_model_);
+                            else
+                                screen::confirm_ethernet_apply(view_model_);
+                        } else {
+                            if (screen::network_action() == screen::NetworkAction::Delete)
+                                screen::confirm_network_delete(view_model_);
+                            else
+                                screen::confirm_network_apply(view_model_);
+                        }
+                    }
+                    return true;
+                case 'n':
+                case 'N':
+                    if (view_model_.deploy_state() != 0) {
+                        view_model_.set_deploy_state(0);
+                    }
+                    return true;
+                default:
+                    break;
+            }
+        }
+
+        // Bluetooth screen: list of stored BT configs. Enter deploys, Del
+        // removes, same confirm band as the other list pages.
+        if (view_model_.current_page() == model::AppPage::Bluetooth && !long_pressed) {
+            const int rows = screen::bluetooth_stored_count();
+            switch (key) {
+                case LV_KEY_UP:
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(-1, rows);
+                    return true;
+                case LV_KEY_DOWN:
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(1, rows);
+                    return true;
+                case LV_KEY_ENTER:
+                    if (view_model_.deploy_state() == 0 && rows > 0)
+                        screen::arm_bluetooth_action(view_model_, screen::BluetoothAction::Deploy);
+                    return true;
+                case LV_KEY_DEL:
+                    if (view_model_.deploy_state() == 0 && rows > 0)
+                        screen::arm_bluetooth_action(view_model_, screen::BluetoothAction::Delete);
+                    return true;
+                case 'y':
+                case 'Y':
+                    if (view_model_.deploy_state() == 1) {
+                        view_model_.set_deploy_state(2);
+                        lv_refr_now(nullptr);
+                        screen::confirm_bluetooth_action(view_model_);
+                    }
+                    return true;
+                case 'n':
+                case 'N':
+                    if (view_model_.deploy_state() != 0) {
+                        view_model_.set_deploy_state(0);
+                    }
+                    return true;
+                default:
+                    break;
+            }
+        }
+
+        // Status screen (the home row): any arrow key moves the focus ring
+        // across the five action icons; Enter runs the highlighted one. Up/Down
+        // are the keys the first-time operator reaches for on a 4-way keypad,
+        // so the icons answer to those as well as to Left/Right -- the focus
+        // ring is a one-dimensional row, which arrow does the walking does not
+        // matter.
+        if (view_model_.current_page() == model::AppPage::Status && !long_pressed) {
+            switch (key) {
+                case LV_KEY_LEFT:
+                case LV_KEY_UP:
+                    view_model_.move_nav_cursor(-1);
+                    return true;
+                case LV_KEY_RIGHT:
+                case LV_KEY_DOWN:
+                    view_model_.move_nav_cursor(1);
+                    return true;
+                case LV_KEY_ENTER:
+                    view_model_.activate_nav(view_model_.nav_cursor());
+                    return true;
+                default:
+                    break;
+            }
+        }
+
         // On the Cable screen, Esc first dismisses a confirm or a result; only
         // once the screen is idle does it mean "go back".
         if (view_model_.current_page() != model::AppPage::Status &&
             key == LV_KEY_ESC && !long_pressed && view_model_.deploy_state() != 0) {
             view_model_.set_deploy_state(0);
+            return true;
+        }
+
+        // From any sub-page with nothing armed, Esc returns to the home row --
+        // the "Back" that every sub-page's hint bar promises. On Status, Esc
+        // falls through to the hold-to-exit handling below instead.
+        if (view_model_.current_page() != model::AppPage::Status &&
+            key == LV_KEY_ESC && !long_pressed) {
+            view_model_.show_status_page();
             return true;
         }
 
@@ -438,6 +688,7 @@ private:
     viewmodel::BaseViewModel& view_model_;
     std::unique_ptr<view::widgets::Toast> toast_;
     std::unique_ptr<view::widgets::HelpPopup> help_popup_;
+    std::unique_ptr<view::widgets::Onboarding> onboarding_;
     uint32_t exit_key_pressed_{0};
     bool exit_armed_{false};
 };
@@ -586,6 +837,30 @@ int Application::run() {
     screen_manager.start();
     ShortcutController shortcuts(view_model, assets);
 
+    // First-run setup: on finish, persist the "shown" flag (load-modify-save so
+    // dark_mode survives) and, only when the walkthrough was completed rather
+    // than skipped, acknowledge the credential handoff so the root helper clears
+    // the one-time copy. Skipping leaves the creds in place for a later open.
+    shortcuts.set_onboarding_finish([user_config_path](bool acknowledged) {
+        ApplicationConfig cfg;
+        std::string error;
+        load_application_config(user_config_path, cfg, error);
+        cfg.setup_shown = true;
+        if (!save_application_config(user_config_path, cfg, error)) {
+            LOG_WARN("failed to persist setup_shown to {}: {}", user_config_path, error);
+        }
+        if (acknowledged) {
+            std::string ack_error;
+            if (!service::acknowledge_firstrun(&ack_error)) {
+                LOG_WARN("first-run acknowledgement: {}", ack_error);
+            }
+        }
+    });
+    if (!config.setup_shown) {
+        LOG_INFO("first run: showing the setup walkthrough");
+        shortcuts.show_onboarding();
+    }
+
     DarkModePersistence dark_mode_persistence{user_config_path, view_model.is_dark_mode()};
     auto* dark_mode_observer = lv_subject_add_observer(view_model.dark_mode_subject(),
                                                         persist_dark_mode_observer,
@@ -657,6 +932,8 @@ int Application::run() {
                 else if (name == "enter")  code = LV_KEY_ENTER;
                 else if (name == "esc")    code = LV_KEY_ESC;
                 else if (name == "space")  code = ' ';
+                else if (name == "del")    code = LV_KEY_DEL;
+                else if (name == "tab")    code = '\t';
                 else if (name.size() == 1) code = static_cast<uint32_t>(name[0]);
                 if (code != 0) {
                     replay_keys.push_back(code);

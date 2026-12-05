@@ -29,34 +29,45 @@ struct ShortcutSpec {
     const char* action;
 };
 
-// What the keys do on the Cable screen. "Deploy" is named rather than implied
-// because it re-enumerates the USB connection to the attached host, which is
-// not a change the operator should discover by pressing something.
-constexpr std::array<ShortcutSpec, 3> kCableShortcuts = {{
+// Every sub-page ends its hint row with "Tab Next": it is the one key that
+// walks to the next page, and without it on screen the operator has no cue
+// that the pages past this one exist. "Back" (ESC) and "Tab" are the shared
+// navigation; the middle keys are what the page itself does.
+//
+// "Deploy" is named rather than implied because it re-enumerates the USB
+// connection to the attached host -- not a change to discover by pressing
+// something.
+constexpr std::array<ShortcutSpec, 4> kCableShortcuts = {{
     {"ESC", "Back"},
     {"Space", "Toggle"},
     {"Enter", "Deploy"},
+    {"Tab", "Next"},
 }};
 
 // "Run" is named, not implied: it types into whatever is plugged in.
-constexpr std::array<ShortcutSpec, 3> kPayloadShortcuts = {{
+constexpr std::array<ShortcutSpec, 4> kPayloadShortcuts = {{
     {"ESC", "Back"},
     {"Enter", "Run"},
-    {"X", "Stop all"},
+    {"S", "Stop all"},
+    {"Tab", "Next"},
 }};
 
 // "Apply" rather than "Deploy": a loadout changes USB *and* networking at
-// once, so the word should not suggest it only touches the cable.
-constexpr std::array<ShortcutSpec, 3> kLoadoutShortcuts = {{
+// once, so the word should not suggest it only touches the cable. "Boot"
+// (pin-to-startup) stays in the keyboard-help popup; the bar keeps the two
+// most-used actions plus the shared navigation.
+constexpr std::array<ShortcutSpec, 4> kLoadoutShortcuts = {{
+    {"ESC", "Back"},
     {"Enter", "Apply"},
-    {"B", "Boot"},
-    {"X", "Delete"},
+    {"Del", "Delete"},
+    {"Tab", "Next"},
 }};
 
-constexpr std::array<ShortcutSpec, 3> kJobShortcuts = {{
+constexpr std::array<ShortcutSpec, 4> kJobShortcuts = {{
     {"ESC", "Back"},
-    {"X", "Stop all"},
-    {"Tab", "Next page"},
+    {"Enter", "Apply"},
+    {"Del", "Delete"},
+    {"Tab", "Next"},
 }};
 
 constexpr std::array<ShortcutSpec, 3> kSystemShortcuts = {{
@@ -65,18 +76,35 @@ constexpr std::array<ShortcutSpec, 3> kSystemShortcuts = {{
     {"Tab", "Next page"},
 }};
 
+// Network page: Wi-Fi or Ethernet view, toggled by E. Enter applies, Del
+// deletes, same confirm band on both. When the AP is up, Enter means
+// "turn AP off and go back".
+constexpr std::array<ShortcutSpec, 4> kNetworkShortcuts = {{
+    {"ESC", "Back"},
+    {"Enter", "Apply"},
+    {"Del", "Delete"},
+    {"E", "WiFi/Eth"},
+}};
+
 // The hint bar replaces the icon row on every page that has keys worth
 // hinting -- which is every page except Status, where the icons ARE the
-// content.
-const ShortcutSpec* shortcuts_for(model::AppPage page) {
+// content. The count travels with the pointer so a page can hint three keys
+// or four without the row stretching empty slots.
+struct ShortcutSet {
+    const ShortcutSpec* specs;
+    std::size_t count;
+};
+
+ShortcutSet shortcuts_for(model::AppPage page) {
     switch (page) {
-        case model::AppPage::Cable:    return kCableShortcuts.data();
-        case model::AppPage::Payloads: return kPayloadShortcuts.data();
-        case model::AppPage::Loadouts: return kLoadoutShortcuts.data();
-        case model::AppPage::Jobs:     return kJobShortcuts.data();
-        case model::AppPage::System:   return kSystemShortcuts.data();
+        case model::AppPage::Cable:    return {kCableShortcuts.data(), kCableShortcuts.size()};
+        case model::AppPage::Payloads: return {kPayloadShortcuts.data(), kPayloadShortcuts.size()};
+        case model::AppPage::Loadouts: return {kLoadoutShortcuts.data(), kLoadoutShortcuts.size()};
+        case model::AppPage::Jobs:     return {kJobShortcuts.data(), kJobShortcuts.size()};
+        case model::AppPage::System:   return {kSystemShortcuts.data(), kSystemShortcuts.size()};
+        case model::AppPage::Network:  return {kNetworkShortcuts.data(), kNetworkShortcuts.size()};
         case model::AppPage::Status:
-        default:                       return nullptr;
+        default:                       return {nullptr, 0};
     }
 }
 
@@ -100,6 +128,10 @@ NavBar::~NavBar() {
         lv_observer_remove(theme_observer_);
         theme_observer_ = nullptr;
     }
+    if (nav_cursor_observer_) {
+        lv_observer_remove(nav_cursor_observer_);
+        nav_cursor_observer_ = nullptr;
+    }
 }
 
 void NavBar::build() {
@@ -122,6 +154,7 @@ void NavBar::build() {
     create_shortcut_hints();
     page_observer_ = reactive::observe_obj(core_obj_, view_model_.current_page_subject(), update_icons_cb, this);
     theme_observer_ = reactive::observe_obj(core_obj_, view_model_.dark_mode_subject(), update_icons_cb, this);
+    nav_cursor_observer_ = reactive::observe_obj(core_obj_, view_model_.nav_cursor_subject(), update_focus_cb, this);
     update_icon_buttons();
 }
 
@@ -134,21 +167,26 @@ void NavBar::create_shortcut_hints() {
     lv_obj_set_style_pad_hor(shortcut_bar_, 10, 0);
     lv_obj_clear_flag(shortcut_bar_, LV_OBJ_FLAG_SCROLLABLE);
 
-    const lv_font_t* key_font = assets_.load_standard_font(14);
+    // 13, not 14: the Cable row carries four hints (Back, Toggle, Deploy,
+    // Next) and at 14 the Noto Sans CJK glyphs overrun the 300px usable width
+    // and clip. One pixel down buys the margin and reads the same.
+    const lv_font_t* key_font = assets_.load_standard_font(13);
     if (!key_font) {
         key_font = &lv_font_montserrat_14;
     }
-    const lv_font_t* text_font = assets_.load_standard_font(14, app::StandardFontWeight::Regular);
+    const lv_font_t* text_font = assets_.load_standard_font(13, app::StandardFontWeight::Regular);
     if (!text_font) {
         text_font = &lv_font_montserrat_14;
     }
 
-    const ShortcutSpec* specs = shortcuts_for(view_model_.current_page());
-    if (!specs) {
-        specs = kCableShortcuts.data();  // built but hidden; Status shows icons
+    ShortcutSet set = shortcuts_for(view_model_.current_page());
+    if (!set.specs) {
+        // Status shows icons, not hints; build the widest set so the bar
+        // object exists, then keep it hidden.
+        set = {kCableShortcuts.data(), kCableShortcuts.size()};
     }
-    for (size_t index = 0; index < kCableShortcuts.size(); ++index) {
-        const auto& shortcut = specs[index];
+    for (size_t index = 0; index < set.count && index < shortcut_key_labels_.size(); ++index) {
+        const auto& shortcut = set.specs[index];
         auto* item = lv_obj_create(shortcut_bar_);
         lv_obj_remove_style_all(item);
         lv_obj_set_size(item, LV_SIZE_CONTENT, LV_PCT(100));
@@ -193,7 +231,7 @@ void NavBar::create_icon_buttons() {
 }
 
 void NavBar::update_icon_buttons() {
-    const bool shows_shortcuts = shortcuts_for(view_model_.current_page()) != nullptr;
+    const bool shows_shortcuts = shortcuts_for(view_model_.current_page()).specs != nullptr;
     const bool is_dark_mode = view_model_.is_dark_mode();
     const auto colors = view::palette(is_dark_mode);
     const char* theme_icon = is_dark_mode ? ICON_SUN : ICON_MOON;
@@ -259,6 +297,44 @@ void NavBar::update_icon_buttons() {
                 button->set_enabled(false);
             }
         }
+    }
+
+    update_nav_focus();
+}
+
+void NavBar::update_nav_focus() {
+    const bool shows_shortcuts = shortcuts_for(view_model_.current_page()).specs != nullptr;
+    const auto colors = view::palette(view_model_.is_dark_mode());
+    const int32_t cursor = view_model_.nav_cursor();
+
+    for (size_t i = 0; i < icon_buttons_.size(); ++i) {
+        auto& button = icon_buttons_[i];
+        if (!button || !button->root()) {
+            continue;
+        }
+
+        auto* root = button->root();
+        // Only the home row gets a focus ring; on the sub-pages these icons
+        // are hidden and the cursor lives on the page content instead.
+        const bool focused = !shows_shortcuts && static_cast<int32_t>(i) == cursor;
+        if (focused) {
+            lv_obj_set_style_border_color(root, colors.brass, 0);
+            lv_obj_set_style_border_width(root, 2, 0);
+            lv_obj_set_style_border_opa(root, LV_OPA_COVER, 0);
+            lv_obj_set_style_radius(root, 6, 0);
+        }
+        else {
+            lv_obj_set_style_border_width(root, 0, 0);
+        }
+    }
+}
+
+void NavBar::update_focus_cb(lv_observer_t* observer, lv_subject_t* subject) {
+    LV_UNUSED(subject);
+
+    auto* nav_bar = static_cast<NavBar*>(lv_observer_get_user_data(observer));
+    if (nav_bar) {
+        nav_bar->update_nav_focus();
     }
 }
 

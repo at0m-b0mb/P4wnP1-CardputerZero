@@ -1,0 +1,67 @@
+#!/bin/sh
+# Enable the token + first-run credential handoff.
+#
+# The path unit watches the engine's token and fires the oneshot that mirrors it
+# to the panel user (the durable fix for "No service" after a reboot) and hands
+# the first-boot credentials down for the setup walkthrough. enable --now starts
+# it immediately; because the path unit triggers its service once at start when
+# the token already exists, a token present at install time is synced right away.
+#
+# Never fail the install over this: a device whose handoff did not enable still
+# runs the panel, and the next boot enables and fires it anyway.
+set -e
+
+case "$1" in
+  configure)
+    if [ -d /run/systemd/system ]; then
+        systemctl daemon-reload || true
+        systemctl enable --now p4wnp1_panel-handoff.path >/dev/null 2>&1 || true
+
+        # Enable the auto-start gate for every human user with a login session.
+        # The gate watches /run/p4wnp1/local.token and starts the panel (which
+        # yields the framebuffer from APPLaunch) when the engine is running.
+        # --global puts the symlink in /etc so it applies to all users, not just
+        # whoever ran the install.
+        systemctl --global enable p4wnp1_panel-gate.timer >/dev/null 2>&1 || true
+
+        # If a user session is already running, reload and kick the gate now so
+        # the panel comes up without a reboot.
+        for uid_dir in /run/user/*; do
+            uid="$(basename "$uid_dir")"
+            if [ "$uid" -ge 1000 ] 2>/dev/null; then
+                su - "#${uid}" -c '
+                    export XDG_RUNTIME_DIR="/run/user/'"$uid"'"
+                    systemctl --user daemon-reload 2>/dev/null
+                    systemctl --user enable --now p4wnp1_panel-gate.timer 2>/dev/null
+                ' 2>/dev/null || true
+            fi
+        done
+    fi
+
+    # Populate the sharehotspot config with the engine's AP credentials if they
+    # are not already set, so the sharing AP uses the same SSID/PSK as the
+    # onboarding QR. Skip silently if the engine is not running or the config
+    # already has real values -- this is best-effort first-install sugar.
+    SHCONF=/etc/p4wnp1_panel/sharehotspot.conf
+    if [ -f "$SHCONF" ] && ! grep -q '^SSID=' "$SHCONF" 2>/dev/null; then
+        TOKEN=""
+        for f in /run/p4wnp1/local.token /var/lib/p4wnp1/local.token; do
+            [ -r "$f" ] && TOKEN="$(cat "$f")" && break
+        done
+        if [ -n "$TOKEN" ]; then
+            AP_JSON=$(curl -s --max-time 3 -X POST \
+                -H "Content-Type: application/json" \
+                -H "Authorization: Bearer $TOKEN" \
+                -d '{}' http://127.0.0.1:8000/api/v1/rpc/GetWifiState 2>/dev/null)
+            AP_SSID=$(echo "$AP_JSON" | sed -n 's/.*"SSID":"\([^"]*\)".*/\1/p' | head -1)
+            AP_PSK=$(echo "$AP_JSON" | sed -n 's/.*"PSK":"\([^"]*\)".*/\1/p' | head -1)
+            if [ -n "$AP_SSID" ] && [ -n "$AP_PSK" ] && [ "${#AP_PSK}" -ge 8 ]; then
+                printf '\nSSID=%s\nPSK=%s\n' "$AP_SSID" "$AP_PSK" >> "$SHCONF"
+            fi
+        fi
+    fi
+    ;;
+esac
+
+#DEBHELPER#
+exit 0

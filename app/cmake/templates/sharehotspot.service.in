@@ -1,0 +1,10 @@
+[Unit]
+Description=@APP_DISPLAY_NAME@ internet-sharing hotspot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/libexec/@PROJECT_NAME@/share-hotspot up 120
+ExecStop=/usr/libexec/@PROJECT_NAME@/share-hotspot down

@@ -11,7 +11,6 @@
 namespace screen {
 
 // How many payload rows fit the content area at once.
-constexpr int kPayloadRowsVisible = 5;
 
 // Run the payload under the cursor. Blocking only for the start: the service
 // returns as soon as the job is launched, never when the script finishes.
