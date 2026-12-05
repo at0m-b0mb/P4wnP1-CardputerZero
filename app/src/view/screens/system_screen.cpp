@@ -69,11 +69,52 @@ constexpr int kGroupGap = 4;
 bool g_autostart_known = false;
 bool g_autostart_on    = false;
 
+bool is_safe_username(const char* s) {
+    if (!s || !*s) return false;
+    for (const char* p = s; *p; ++p) {
+        const char c = *p;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') {
+            continue;
+        }
+        return false;
+    }
+    return true;
+}
+
+bool is_safe_uid(const char* s) {
+    if (!s || !*s) return false;
+    for (const char* p = s; *p; ++p) {
+        if (*p < '0' || *p > '9') return false;
+    }
+    return true;
+}
+
+std::string build_systemctl_cmd(const char* args) {
+    const char* sudo_user = std::getenv("SUDO_USER");
+    const char* sudo_uid  = std::getenv("SUDO_UID");
+    if (sudo_user && sudo_user[0] && sudo_uid && sudo_uid[0] &&
+        is_safe_username(sudo_user) && is_safe_uid(sudo_uid)) {
+        std::string cmd = "XDG_RUNTIME_DIR=/run/user/";
+        cmd += sudo_uid;
+        cmd += " runuser -u ";
+        cmd += sudo_user;
+        cmd += " -- systemctl --user ";
+        cmd += args;
+        cmd += " >/dev/null 2>&1";
+        return cmd;
+    }
+    std::string cmd = "systemctl --user ";
+    cmd += args;
+    cmd += " >/dev/null 2>&1";
+    return cmd;
+}
+
 void probe_autostart() {
-    int rc = std::system(
-        "systemctl --user is-enabled p4wnp1_panel-gate.timer >/dev/null 2>&1");
+    std::string cmd = build_systemctl_cmd("is-enabled p4wnp1_panel-gate.timer");
+    int rc = std::system(cmd.c_str());
     g_autostart_known = true;
-    g_autostart_on = (rc == 0);
+    g_autostart_on = (rc == 0);  // 0 = enabled, non-zero = masked/disabled
 }
 
 bool g_hotspot_known = false;
@@ -149,10 +190,10 @@ void activate_system_row(viewmodel::BaseViewModel& view_model) {
     }
 
     if (g_pending == SystemAction::AutoStart) {
-        const char* cmd = g_autostart_on
-            ? "systemctl --user disable p4wnp1_panel-gate.timer >/dev/null 2>&1"
-            : "systemctl --user enable p4wnp1_panel-gate.timer >/dev/null 2>&1";
-        int rc = std::system(cmd);
+        std::string cmd = g_autostart_on
+            ? build_systemctl_cmd("mask p4wnp1_panel-gate.timer")
+            : build_systemctl_cmd("unmask p4wnp1_panel-gate.timer");
+        int rc = std::system(cmd.c_str());
         probe_autostart();
         g_message = (rc == 0)
             ? (g_autostart_on ? "Auto-start enabled." : "Auto-start disabled.")
@@ -201,6 +242,9 @@ void confirm_system_action(viewmodel::BaseViewModel& view_model) {
         if (g_hotspot_on) {
             out = client.deploy_loadout("startup");
         } else {
+            auto shelf = client.list_wifi_templates();
+            if (shelf.ok) g_wifi_templates = shelf.items;
+
             if (g_wifi_templates.empty()) {
                 g_message = "No Wi-Fi configs stored. Save one from the web UI.";
                 view_model.set_deploy_state(4);
@@ -208,7 +252,11 @@ void confirm_system_action(viewmodel::BaseViewModel& view_model) {
             }
             out = client.deploy_wifi_template(g_wifi_templates.front());
         }
-        probe_hotspot_and_boot(client);
+        const bool was_on = g_hotspot_on;
+        if (out.ok) {
+            g_hotspot_on = !was_on;
+            g_hotspot_known = true;
+        }
         g_message = out.ok
             ? (g_hotspot_on ? "Hotspot is up." : "Hotspot turned off.")
             : out.error;

@@ -226,7 +226,18 @@ void evdev_read_cb(lv_indev_t* indev, lv_indev_data_t* data) {
         }
 
         const auto key = map_evdev_key(input.code);
-        if (!key || input.value == 2) {
+        if (!key) {
+            continue;
+        }
+
+        if (input.value == 2) {
+            if (key == LV_KEY_UP || key == LV_KEY_DOWN ||
+                key == LV_KEY_LEFT || key == LV_KEY_RIGHT) {
+                bool consumed = emit_global_key(key, false);
+                if (!consumed) {
+                    dispatch_nav_key(key);
+                }
+            }
             continue;
         }
 
