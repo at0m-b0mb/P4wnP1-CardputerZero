@@ -10,8 +10,8 @@
   <a href="LICENSE"><img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0--only-8A6A1F"></a>
   <img alt="Target" src="https://img.shields.io/badge/target-CardputerZero%20%C2%B7%20aarch64-1A1713">
   <img alt="Package" src="https://img.shields.io/badge/package-p4wnp1--panel.deb-1A1713">
-  <img alt="Tests" src="https://img.shields.io/badge/host%20suites-9%20passing-2E6F4E">
-  <img alt="Hardware" src="https://img.shields.io/badge/on%20device-panel%20runs%20%C2%B7%20USB%20enumerates-8A6A1F">
+  <img alt="Tests" src="https://img.shields.io/badge/host%20suites-15%20passing-2E6F4E">
+  <img alt="Hardware" src="https://img.shields.io/badge/on%20device-verified%20%C2%B7%20USB%20enumerates-8A6A1F">
 </p>
 
 An on-device panel for [P4wnP1 A.L.O.A.](https://github.com/at0m-b0mb/P4wnP1_aloa) running on
@@ -43,14 +43,12 @@ so there is something on screen other than *No service*.
 Take the package from [the latest release](https://github.com/at0m-b0mb/P4wnP1-CardputerZero/releases/latest):
 
 ```bash
-sudo apt install ./P4wnP1_0.7.1_rev1_arm64.deb
+sudo apt install ./P4wnP1_0.8.0_rev1_arm64.deb
 ```
 
 It appears in APPLaunch as **P4wnP1**. `apt remove` leaves the device as it was found; `apt
-purge` additionally removes `/etc/p4wnp1_panel.conf`. It is still a **pre-release**: the
-panel runs on the device and the USB gadget enumerates on an attached host, but a host
-actually *executing* a typed payload has not been captured yet — see
-[Hardware status](#hardware-status).
+purge` additionally removes `/etc/p4wnp1_panel.conf`. First-run setup walks through token
+handoff and Wi-Fi credentials so the device is usable immediately after install.
 
 ## Connect it to a computer
 
@@ -76,23 +74,25 @@ CardputerZero's* hub, which is why a payload can "start" and type nothing. The p
 before and after running one when no computer is attached. SSH and the web console keep
 working in either position, because Wi-Fi is not on the USB bus.
 
-## Six screens
+## Eight screens
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="images/screens-dark.png">
-    <img src="images/screens.png" alt="Status, Cable, Payloads, Loadouts, Jobs and System" width="100%">
+    <img src="images/screens.png" alt="All eight screens of the panel" width="100%">
   </picture>
 </p>
 
 | | |
 |---|---|
 | **Status** | what the service reports: USB composition, interface addresses, Wi-Fi, reflexes, running jobs — re-read every five seconds |
-| **Cable** | compose a USB gadget and watch the endpoint budget *before* deploying, not after |
+| **Cable** | compose a USB gadget and watch the endpoint budget *before* deploying; load a stored USB preset with **L** and cycle with arrows |
 | **Payloads** | list stored HID scripts and run one against the attached host |
-| **Loadouts** | apply a saved bundle of USB, network and reflex settings; pin one to boot; delete one |
-| **Jobs** | what is running right now, re-read every two seconds, and a way to stop all of it |
-| **System** | which build this is, what it is talking to, and identify / reboot / shut down |
+| **Loadouts** | apply a saved bundle of USB, network and reflex settings; pin one to boot with **B**; delete one |
+| **Jobs** | stored trigger-action sets: browse, deploy and delete them; stop all running jobs with **S** |
+| **System** | identify (LED blink), database backup / restore, reboot and shutdown — five actions on a cursor list |
+| **Network** | stored Wi-Fi configs — apply or delete; when an AP is up, shows a QR code so a phone can join. Press **E** to switch to Ethernet interface settings |
+| **Bluetooth** | stored Bluetooth configs — apply or delete; shows radio status (powered, discoverable, LE, NAP) |
 
 ### Where the keys take you
 
@@ -212,17 +212,23 @@ same otherwise.
 
 ## Hardware status
 
-The CardputerZero is here and the panel has been exercised on it.
+The CardputerZero is here and every screen has been exercised on it.
 
 **Confirmed on the device:**
 
 - it boots arm64 and the panel runs from APPLaunch
+- first-run onboarding completes and the device is operational from a fresh install
 - the on-device UI is checked by an input-and-framebuffer harness, not by eye — keys are
   injected and the screen is pixel-diffed (see `tools/device-e2e`)
 - dwc2 enters **device mode** with the physical switch on **Slave**, and the USB gadget
   **enumerates** on an attached host off the **right-side USB-C**: the host brings up the
   gadget's RNDIS/CDC-ECM network interface and takes a DHCP lease (`172.16.0.2`, device at
   `172.16.0.1`), so the host can reach the device directly over the cable
+- all eight pages render and all CRUD operations (deploy, delete, pin to boot, stop)
+  complete against the live P4wnP1 service
+- cursor-lock during confirm bands: pressing arrow keys while a destructive action is pending
+  does not move the cursor, preventing wrong-item deletion
+- Wi-Fi AP mode shows the QR code and credentials; a phone joins and reaches the web console
 
 **Still open:**
 
@@ -230,8 +236,6 @@ The CardputerZero is here and the panel has been exercised on it.
   but end-to-end keystroke delivery into a host application has not been captured yet
 - the endpoint budget — 7 is the Pi Zero W figure and the CM0 may differ, so the panel shows
   it as the budget it is assuming, not a measured ceiling
-- what gadget mode costs the other buses: USB-A and wired Ethernet are expected to drop while
-  Wi-Fi survives, because all three hang off one controller
 
 [HARDWARE.md](HARDWARE.md) is the bring-up checklist: ordered so that nothing destructive
 happens until a dry run has said what it would do, with the expected output at each step and
@@ -243,7 +247,7 @@ what cannot.
 ## Building
 
 ```bash
-./run-tests.sh      # nine host suites, none needing hardware
+./run-tests.sh      # fifteen host suites, none needing hardware
 ./build-deb.sh      # the arm64 .deb, built natively in a Debian container
 ./test-install.sh   # install it, inspect it, remove it, purge it
 ```
@@ -259,6 +263,12 @@ what cannot.
 | `test_freshness` | that a reading is never shown as current once it stops being so |
 | `test_catalog` | stored items and jobs, and that "none" never masquerades as "could not ask" |
 | `test_rpc_integration` | the real client over a real socket, against `fake_service.py` |
+| `test_keymap` | that every evdev code maps to the correct LVGL key |
+| `test_application_config` | TOML load/save round-trip for panel preferences |
+| `test_creds_source` | token and credential file parsing |
+| `test_qr_payload` | WPA QR format correctness for Wi-Fi join codes |
+| `test_script_names` | that payload paths are joined correctly for the engine |
+| `test_usb_link` | USB link state detection from gadget sysfs |
 
 The simulator runs on macOS and Linux:
 
@@ -289,11 +299,11 @@ The manifest passes, and the package passes the store's own `install_path_policy
 zero rejected paths — [STORE.md](STORE.md) records every check, with the workflow lines that
 enforce them.
 
-**The first release still cannot be submitted**: per
+The panel runs on a real device and the manifest passes all checks. Per
 [AppBuilder's policy](https://github.com/CardputerZero/AppBuilder/blob/main/docs/APP_BUILDER_JSON.md),
 a new app is not auto-merged — a short video of it running *on a real device* has to be
 posted in the packages PR before a maintainer merges it. Version updates merge on validation
-alone. So publishing waits on the hardware, not on the code.
+alone.
 
 Two things worth knowing if you scaffold your own app from the Template: it ships a **100×100**
 icon where the store requires **128–512**, so a fresh scaffold fails that check until the icon
