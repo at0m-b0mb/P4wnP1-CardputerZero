@@ -270,7 +270,7 @@ void CableScreen::render() {
         auto* seg = lv_obj_create(content_);
         lv_obj_remove_style_all(seg);
         lv_obj_set_size(seg, seg_w, meter_h);
-        lv_obj_set_style_radius(seg, 1, 0);
+        lv_obj_set_style_radius(seg, 2, 0);
         lv_obj_align(seg, LV_ALIGN_TOP_LEFT, metric::kGutter + i * (seg_w + kSegGap), meter_y);
         if (i < used) {
             lv_obj_set_style_bg_color(seg, over ? p.error : p.shine, 0);
@@ -290,7 +290,15 @@ void CableScreen::render() {
     lv_obj_set_style_bg_opa(rule, LV_OPA_COVER, 0);
     lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, rule_y);
 
-    // --- the functions, two columns ----------------------------------------
+    // --- the functions, two columns with toggle switches --------------------
+    constexpr int kToggleW  = 18;
+    constexpr int kToggleH  = 9;
+    constexpr int kKnobSz   = 5;
+    constexpr int kPipSz    = 4;
+    const int label_h   = lv_font_get_line_height(face(f_label));
+    const int toggle_vy = (label_h - kToggleH) / 2;
+    const int pip_vy    = (label_h - kPipSz) / 2;
+
     for (int i = 0; i < kGadgetRows; ++i) {
         const auto& fn = kFunctions[static_cast<std::size_t>(i)];
         const bool on = (mask & (1 << i)) != 0;
@@ -300,32 +308,59 @@ void CableScreen::render() {
         const int x = metric::kGutter + col * kColumnWidth;
         const int y = rows_y + row * kRowPitch;
 
-        // The cursor is a filled bar behind the row rather than a different
-        // text colour, so it stays legible whatever state the row is in.
         if (here) {
             make_selection_band(content_, x - 3, y, kColumnWidth - 6,
                                 face(f_value), p.brass);
         }
 
-        auto* mark = lv_label_create(content_);
-        lv_label_set_text(mark, on ? "[x]" : "[ ]");
-        lv_obj_set_style_text_font(mark, face(f_label), 0);
-        lv_obj_set_style_text_color(mark, on ? p.brass : p.text_disabled, 0);
-        lv_obj_align(mark, LV_ALIGN_TOP_LEFT, x, y);
+        // Toggle switch: a capsule track with a sliding knob.
+        auto* sw_track = lv_obj_create(content_);
+        lv_obj_remove_style_all(sw_track);
+        lv_obj_set_size(sw_track, kToggleW, kToggleH);
+        lv_obj_set_style_radius(sw_track, kToggleH / 2, 0);
+        lv_obj_align(sw_track, LV_ALIGN_TOP_LEFT, x, y + toggle_vy);
+        if (on) {
+            lv_obj_set_style_bg_color(sw_track, p.brass, 0);
+            lv_obj_set_style_bg_opa(sw_track, LV_OPA_COVER, 0);
+        } else {
+            lv_obj_set_style_border_color(sw_track, p.text_disabled, 0);
+            lv_obj_set_style_border_width(sw_track, 1, 0);
+            lv_obj_set_style_bg_opa(sw_track, LV_OPA_TRANSP, 0);
+        }
+
+        auto* sw_knob = lv_obj_create(content_);
+        lv_obj_remove_style_all(sw_knob);
+        lv_obj_set_size(sw_knob, kKnobSz, kKnobSz);
+        lv_obj_set_style_radius(sw_knob, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_bg_opa(sw_knob, LV_OPA_COVER, 0);
+        const int ky = y + toggle_vy + (kToggleH - kKnobSz) / 2;
+        if (on) {
+            lv_obj_set_style_bg_color(sw_knob, p.background, 0);
+            lv_obj_align(sw_knob, LV_ALIGN_TOP_LEFT,
+                         x + kToggleW - kKnobSz - 2, ky);
+        } else {
+            lv_obj_set_style_bg_color(sw_knob, p.text_disabled, 0);
+            lv_obj_align(sw_knob, LV_ALIGN_TOP_LEFT, x + 2, ky);
+        }
 
         auto* name = lv_label_create(content_);
         lv_label_set_text(name, fn.label);
-        lv_obj_set_style_text_font(name, face(f_label), 0);
+        lv_obj_set_style_text_font(name, on ? face(f_value) : face(f_label), 0);
         lv_obj_set_style_text_color(name, on ? p.text : p.text_secondary, 0);
-        lv_obj_align(name, LV_ALIGN_TOP_LEFT, x + 24, y);
+        lv_obj_align(name, LV_ALIGN_TOP_LEFT, x + kToggleW + 4, y);
 
-        char cost[8];
-        std::snprintf(cost, sizeof(cost), "%d", fn.cost);
-        auto* c = lv_label_create(content_);
-        lv_label_set_text(c, cost);
-        lv_obj_set_style_text_font(c, face(f_note), 0);
-        lv_obj_set_style_text_color(c, p.text_disabled, 0);
-        lv_obj_align(c, LV_ALIGN_TOP_LEFT, x + kColumnWidth - 22, y + 1);
+        // Endpoint cost as pip dots, right-aligned in the column.
+        for (int pip = 0; pip < fn.cost; ++pip) {
+            auto* dot = lv_obj_create(content_);
+            lv_obj_remove_style_all(dot);
+            lv_obj_set_size(dot, kPipSz, kPipSz);
+            lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
+            lv_obj_set_style_bg_color(dot, on ? p.brass : p.border, 0);
+            lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+            lv_obj_align(dot, LV_ALIGN_TOP_LEFT,
+                         x + kColumnWidth - 12 - (fn.cost - 1 - pip) * 7,
+                         y + pip_vy);
+        }
     }
 
     // --- what the selection means, or what just happened -------------------
