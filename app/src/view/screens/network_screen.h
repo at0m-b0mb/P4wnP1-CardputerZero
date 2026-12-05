@@ -15,22 +15,16 @@ namespace screen {
 // row-visible is irrelevant there.
 constexpr int kNetworkRowsVisible = 4;
 
-// Called by app.cpp when Enter is pressed on this page: arm the confirm band
-// for applying the Wi-Fi template under the cursor. A second press (Y)
-// commits.
+enum class NetworkAction { Apply = 0, Delete, };
+
 void arm_network_apply(viewmodel::BaseViewModel& view_model);
-
-// Called by app.cpp on Y press after a confirmation is armed: call
-// DeployStoredWifiSettings for the cursor's row.
+void arm_network_delete(viewmodel::BaseViewModel& view_model);
 void confirm_network_apply(viewmodel::BaseViewModel& view_model);
+void confirm_network_delete(viewmodel::BaseViewModel& view_model);
 
-// How many templates the last listing found, so the key handler knows how
-// far the cursor may travel.
+NetworkAction network_action();
+
 int wifi_template_count();
-
-// True when the radio is currently acting as an AP, so the key handler
-// knows the content is the QR view (and Enter reapplies the LAST applied
-// template to disarm -- see the .cpp).
 bool network_ap_active();
 
 class NetworkScreen : public BaseScreen {

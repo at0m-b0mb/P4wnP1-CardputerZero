@@ -38,6 +38,7 @@ public:
     lv_subject_t* deploy_state_subject();
     int32_t deploy_state() const;
     void set_deploy_state(int32_t state);
+    void notify_deploy_state();
     lv_subject_t* bold_text_subject();
     lv_subject_t* info_visible_subject();
     lv_subject_t* quit_requested_subject();

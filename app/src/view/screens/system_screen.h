@@ -22,11 +22,13 @@ namespace screen {
 // The rows that can be acted on, in the order they are drawn.
 enum class SystemAction {
     Identify = 0,  // blink the LED, so you can tell which board is this one
+    DBBackup,
+    DBRestore,
     Reboot,
     Shutdown,
 };
 
-constexpr int kSystemActionRows = 3;
+constexpr int kSystemActionRows = 5;
 
 // Arm the confirm band for the row under the cursor. Identify needs no
 // confirmation and runs immediately, because blinking an LED is not a thing

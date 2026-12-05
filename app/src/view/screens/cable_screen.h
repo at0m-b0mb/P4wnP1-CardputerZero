@@ -40,9 +40,26 @@ struct GadgetFunction {
 // so it is defined once here.
 constexpr int kGadgetRows = 6;
 
+enum class CableAction {
+    Compose = 0,
+    Preset,
+};
+
 // Deploy the current selection. Blocking: configfs teardown and rebuild is
 // not instant, and there is nothing useful to do while it happens.
 void deploy_selected(viewmodel::BaseViewModel& view_model);
+
+// Arm deploy of a stored USB preset. Cycles through available presets.
+void arm_usb_preset(viewmodel::BaseViewModel& view_model);
+
+// Carry out the preset deploy.
+void confirm_usb_preset(viewmodel::BaseViewModel& view_model);
+
+// How many stored USB presets the last listing found.
+int usb_preset_count();
+
+// Step through the preset list (+1 forward, -1 back), wrapping.
+void cycle_usb_preset(int direction);
 
 // Whether the selection exceeds the endpoint budget. Checked before the
 // confirm is even offered, so the operator is stopped by the panel with a
@@ -52,6 +69,8 @@ void deploy_selected(viewmodel::BaseViewModel& view_model);
 bool selection_carries_network(const viewmodel::BaseViewModel& view_model);
 
 bool selection_over_budget(const viewmodel::BaseViewModel& view_model);
+
+CableAction cable_action();
 
 class CableScreen : public BaseScreen {
 public:

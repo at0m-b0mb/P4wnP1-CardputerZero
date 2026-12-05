@@ -14,6 +14,7 @@
 #include "token_source.h"
 #include "ui_const.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -40,6 +41,7 @@ service::RpcClient::WifiInfo g_info;
 std::vector<std::string> g_templates;
 bool g_listed_ok = false;      // did the shelf answer, as opposed to being empty
 std::string g_message;
+NetworkAction g_network_action = NetworkAction::Apply;
 
 
 // http://172.24.0.1:8000 is where the engine serves its web UI when the AP
@@ -76,12 +78,23 @@ bool network_ap_active() {
     return g_info.ap_active;
 }
 
+NetworkAction network_action() {
+    return g_network_action;
+}
+
 void arm_network_apply(viewmodel::BaseViewModel& view_model) {
-    // While AP is up, Enter means "go back to the startup loadout" (which
-    // typically restores STA mode) -- the operator is done sharing the
-    // hotspot. The confirm band spells that out.
     if (g_info.ap_active || !g_templates.empty()) {
         if (view_model.deploy_state() == 0) {
+            g_network_action = NetworkAction::Apply;
+            view_model.set_deploy_state(1);
+        }
+    }
+}
+
+void arm_network_delete(viewmodel::BaseViewModel& view_model) {
+    if (!g_info.ap_active && !g_templates.empty()) {
+        if (view_model.deploy_state() == 0) {
+            g_network_action = NetworkAction::Delete;
             view_model.set_deploy_state(1);
         }
     }
@@ -124,6 +137,36 @@ void confirm_network_apply(viewmodel::BaseViewModel& view_model) {
         g_message = out.error;
         view_model.set_deploy_state(4);
     }
+}
+
+void confirm_network_delete(viewmodel::BaseViewModel& view_model) {
+    const std::string name = selected_name(view_model);
+    if (name.empty()) {
+        g_message = "nothing selected";
+        view_model.set_deploy_state(4);
+        return;
+    }
+
+    service::RpcClient client(api_base(), token_path());
+    client.set_timeout_ms(2000);
+    const service::ActionOutcome out = client.delete_wifi_template(name);
+
+    if (out.ok) {
+        g_templates.erase(
+            std::remove(g_templates.begin(), g_templates.end(), name),
+            g_templates.end());
+        const int remaining = static_cast<int>(g_templates.size());
+        if (view_model.gadget_cursor() >= remaining && remaining > 0) {
+            view_model.set_gadget_cursor(remaining - 1);
+        }
+        g_message = "Deleted: " + name;
+        view_model.set_deploy_state(3);
+    }
+    else {
+        g_message = out.error;
+        view_model.set_deploy_state(4);
+    }
+    g_network_action = NetworkAction::Apply;
 }
 
 NetworkScreen::NetworkScreen(viewmodel::BaseViewModel& view_model, app::AssetManager& assets)
@@ -403,6 +446,12 @@ draw_band:
             if (g_info.ap_active) {
                 prompt = "Turn AP off and go back to the startup Wi-Fi?";
                 tone = p.brass;
+            }
+            else if (g_network_action == NetworkAction::Delete) {
+                const std::string& name = selected_name(view_model());
+                prompt = "Delete \"" + (name.empty() ? "selected" : name) + "\"?";
+                tone = p.warning;
+                keys = "Y delete    N cancel";
             }
             else {
                 const std::string& name = selected_name(view_model());

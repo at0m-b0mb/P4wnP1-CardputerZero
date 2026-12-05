@@ -32,7 +32,7 @@ constexpr uint32_t kHelp = kSpecialKeyBase | 19U;
 namespace ev {
 constexpr uint16_t kEsc = 1, k4 = 5, k5 = 6, k6 = 7, k7 = 8, k8 = 9;
 constexpr uint16_t kBackspace = 14, kTab = 15, kY = 21, kEnter = 28;
-constexpr uint16_t kS = 31, kF = 33, kH = 35, kZ = 44, kX = 45, kC = 46;
+constexpr uint16_t kS = 31, kF = 33, kH = 35, kL = 38, kZ = 44, kX = 45, kC = 46;
 constexpr uint16_t kB = 48, kN = 49, kSpace = 57, kKpEnter = 96, kSysrq = 99;
 constexpr uint16_t kUp = 103, kLeft = 105, kRight = 106, kDown = 108;
 constexpr uint16_t kDelete = 111, kHelp = 138;
@@ -52,6 +52,7 @@ constexpr uint32_t translate(uint16_t code) {
         case ev::kY: return 'y';
         case ev::kN: return 'n';
         case ev::kS: return 's';          // Stop: payloads and jobs
+        case ev::kL: return 'l';          // Load: stored USB preset on Cable
         case ev::kB: return 'b';          // pin a loadout to Boot
         case ev::kBackspace: case ev::kDelete: return kDel;  // delete a loadout
         case ev::k4: return '4';

@@ -15,6 +15,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <string>
 
 #ifndef P4WNP1_PANEL_VERSION
@@ -35,15 +36,6 @@ std::string token_path() {
     return service::default_token_path();
 }
 
-std::string endpoint_label() {
-    std::string base = api_base();
-    const std::string scheme = "http://";
-    if (base.rfind(scheme, 0) == 0) {
-        base.erase(0, scheme.size());
-    }
-    return base;
-}
-
 bool g_service_up = false;
 bool g_checked = false;
 std::string g_message;
@@ -55,18 +47,24 @@ SystemAction g_pending = SystemAction::Identify;
 // connection dropped because it worked".
 bool g_going_down = false;
 
-constexpr int kRowPitch = 13;
+constexpr int kRowPitch  = 10;
+constexpr int kRowStart  = 18;
 
 struct RowSpec {
     const char* name;
     const char* detail;
+    bool grave;  // true means the action is destructive / irreversible
 };
 
 const RowSpec kRows[kSystemActionRows] = {
-    {"Identify",  "blink the device LED"},
-    {"Reboot",    "ends this session"},
-    {"Shut down", "ends this session"},
+    {"Identify",   "blink LED",        false},
+    {"DB Backup",  "save the datastore", false},
+    {"DB Restore", "overwrite with backup", true},
+    {"Reboot",     "ends this session", true},
+    {"Shut down",  "ends this session", true},
 };
+
+std::string g_backup_name;
 
 } // namespace
 
@@ -85,11 +83,25 @@ void activate_system_row(viewmodel::BaseViewModel& view_model) {
     g_pending = static_cast<SystemAction>(row);
 
     if (g_pending == SystemAction::Identify) {
-        // Nothing to protect anyone from, so it just happens.
         service::RpcClient client(api_base(), token_path());
         client.set_timeout_ms(3000);
         const service::ActionOutcome out = client.set_led_blink(4);
         g_message = out.ok ? "Blinking the LED on this device."
+                           : out.error;
+        view_model.set_deploy_state(out.ok ? 3 : 4);
+        return;
+    }
+
+    if (g_pending == SystemAction::DBBackup) {
+        char name[32];
+        std::time_t now = std::time(nullptr);
+        std::strftime(name, sizeof(name), "panel_%Y%m%d_%H%M%S", std::localtime(&now));
+        g_backup_name = name;
+
+        service::RpcClient client(api_base(), token_path());
+        client.set_timeout_ms(4000);
+        const service::ActionOutcome out = client.db_backup(g_backup_name);
+        g_message = out.ok ? "Backed up as " + g_backup_name + "."
                            : out.error;
         view_model.set_deploy_state(out.ok ? 3 : 4);
         return;
@@ -102,10 +114,32 @@ void confirm_system_action(viewmodel::BaseViewModel& view_model) {
     service::RpcClient client(api_base(), token_path());
     client.set_timeout_ms(4000);
 
+    // DB operations return control to the screen.
+    if (g_pending == SystemAction::DBBackup) {
+        const service::ActionOutcome out = client.db_backup(g_backup_name);
+        g_message = out.ok ? "Backed up as " + g_backup_name + "."
+                           : out.error;
+        view_model.set_deploy_state(out.ok ? 3 : 4);
+        return;
+    }
+    if (g_pending == SystemAction::DBRestore) {
+        // List backups, pick the most recent one. If none exist, fail.
+        const service::Listing backups = client.list_db_backups();
+        if (!backups.ok || backups.items.empty()) {
+            g_message = backups.ok ? "No backups found." : "Could not list backups.";
+            view_model.set_deploy_state(4);
+            return;
+        }
+        const std::string& latest = backups.items.back();
+        const service::ActionOutcome out = client.db_restore(latest);
+        g_message = out.ok ? "Restored from " + latest + "."
+                           : out.error;
+        view_model.set_deploy_state(out.ok ? 3 : 4);
+        return;
+    }
+
     const bool rebooting = g_pending == SystemAction::Reboot;
 
-    // Said BEFORE the call, because after it there may be nothing left to
-    // report with. The band is already on screen when the device goes.
     g_going_down = true;
     g_message = rebooting ? "Rebooting. This panel is going away with it."
                           : "Shutting down. Wait for the LED before unplugging.";
@@ -115,8 +149,6 @@ void confirm_system_action(viewmodel::BaseViewModel& view_model) {
     const service::ActionOutcome out = rebooting ? client.reboot() : client.shutdown();
 
     if (!out.ok) {
-        // It refused, or nothing answered -- so the device is NOT going down
-        // and the screen must take back what it just said.
         g_going_down = false;
         g_message = out.error;
         view_model.set_deploy_state(4);
@@ -196,28 +228,18 @@ void SystemScreen::render() {
         lv_obj_align(v, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 4);
     }
 
-    text_at(endpoint_label().c_str(), face(f_note), p.text_disabled, 15);
-
     auto* rule = lv_obj_create(content_);
     lv_obj_remove_style_all(rule);
     lv_obj_set_size(rule, kScreenWidth - (metric::kGutter * 2), metric::kHairline);
     lv_obj_set_style_bg_color(rule, p.border, 0);
     lv_obj_set_style_bg_opa(rule, LV_OPA_COVER, 0);
-    lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, 31);
+    lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, 15);
 
-    // --- the three rows ----------------------------------------------------
+    // --- the action rows -----------------------------------------------------
     for (int row = 0; row < kSystemActionRows; ++row) {
         const bool here = row == cursor;
-        // Spaced by the real LINE HEIGHT (~14px), not the 11px nominal font
-        // size -- measuring by the nominal size is what put the rule through
-        // the bottom of "127.0.0.1:8099".
-        //
-        // 34, 47, 60: the last row ends at 74 and the confirm band's top
-        // edge is at 76 (content 110 tall, band 34). The band cannot shrink
-        // below 34 -- it holds a message line AND a key-hint line, and at 30
-        // it cut "Y reboot  N cancel" in half -- so the rows move instead.
-        const int y = 34 + row * kRowPitch;
-        const bool grave = row != static_cast<int>(SystemAction::Identify);
+        const int y = kRowStart + row * kRowPitch;
+        const bool grave = kRows[row].grave;
 
         if (here) {
             make_selection_band(content_, metric::kGutter - 3, y,
@@ -239,34 +261,39 @@ void SystemScreen::render() {
         lv_obj_align(detail, LV_ALIGN_TOP_LEFT, metric::kGutter + 88, y + 1);
     }
 
-    // --- the standing caveat, not buried in a help page --------------------
     if (state == 0) {
-        // One line, at a fixed y below the rows. Bottom-aligned and wrapping,
-        // this ran its second line straight through the "Shut down" row: the
-        // content area is 110px and the rows already reach 82.
-        auto* note = lv_label_create(content_);
-        // Was "Networking is borrowed, not taken." -- which describes a
-        // mechanism that is written and tested but wired to nothing. What is
-        // actually true, and is the reassurance that matters, is that this
-        // app never disables NetworkManager the way P4wnP1's installer does.
-        lv_label_set_text(note, "This app never disables NetworkManager.");
-        lv_obj_set_style_text_font(note, face(f_note), 0);
-        lv_obj_set_style_text_color(note, p.text_disabled, 0);
-        lv_obj_set_width(note, kScreenWidth - (metric::kGutter * 2));
-        lv_label_set_long_mode(note, LV_LABEL_LONG_DOT);
-        lv_obj_align(note, LV_ALIGN_TOP_LEFT, metric::kGutter, 80);
         return;
     }
 
     // --- the band ----------------------------------------------------------
     const char* message = nullptr;
     lv_color_t tone = p.text_disabled;
+    std::string prompt;
     switch (state) {
         case 1:
-            message = g_pending == SystemAction::Reboot
-                          ? "Reboot? The panel goes down with it."
-                          : "Shut down? It will not come back by itself.";
-            tone = p.error;
+            switch (g_pending) {
+                case SystemAction::Reboot:
+                    prompt = "Reboot? The panel goes down with it.";
+                    tone = p.error;
+                    break;
+                case SystemAction::Shutdown:
+                    prompt = "Shut down? It will not come back by itself.";
+                    tone = p.error;
+                    break;
+                case SystemAction::DBBackup:
+                    prompt = "Back up as " + g_backup_name + "?";
+                    tone = p.brass;
+                    break;
+                case SystemAction::DBRestore:
+                    prompt = "Restore the most recent backup? This overwrites live data.";
+                    tone = p.error;
+                    break;
+                default:
+                    prompt = "Confirm?";
+                    tone = p.brass;
+                    break;
+            }
+            message = prompt.c_str();
             break;
         case 2: message = "Asking..."; tone = p.text_secondary; break;
         case 3: message = g_message.c_str(); tone = g_going_down ? p.warning : p.success; break;
@@ -302,9 +329,14 @@ void SystemScreen::render() {
     lv_obj_align(text, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 0));
 
     if (state == 1) {
+        const char* hint = "Y yes    N cancel";
+        switch (g_pending) {
+            case SystemAction::Reboot:   hint = "Y reboot    N cancel";   break;
+            case SystemAction::Shutdown: hint = "Y shut down    N cancel"; break;
+            default: break;
+        }
         auto* k = lv_label_create(band);
-        lv_label_set_text(k, g_pending == SystemAction::Reboot ? "Y reboot    N cancel"
-                                                               : "Y shut down    N cancel");
+        lv_label_set_text(k, hint);
         lv_obj_set_style_text_font(k, face(f_note), 0);
         lv_obj_set_style_text_color(k, p.text_secondary, 0);
         lv_obj_align(k, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 1));

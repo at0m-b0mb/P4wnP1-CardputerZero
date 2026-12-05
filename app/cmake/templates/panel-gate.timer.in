@@ -1,0 +1,13 @@
+[Unit]
+Description=@APP_DISPLAY_NAME@ auto-start gate timer
+
+[Timer]
+# Fire once, 8 seconds after the user session starts. By then the
+# P4wnP1 engine (a system service) is up if it is going to be.
+OnStartupSec=8
+# Do not repeat -- the panel service has Restart=on-failure, so once
+# it starts it stays up on its own.
+Persistent=false
+
+[Install]
+WantedBy=default.target

@@ -23,6 +23,7 @@
 #include "jobs_screen.h"
 #include "system_screen.h"
 #include "network_screen.h"
+#include "bluetooth_screen.h"
 #include "base_viewmodel.h"
 #include "theme.h"
 #include "toast.h"
@@ -224,20 +225,25 @@ private:
             const int rows = screen::loadout_count();
             switch (key) {
                 case LV_KEY_UP:
-                    view_model_.move_gadget_cursor(-1, rows);
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(-1, rows);
                     return true;
                 case LV_KEY_DOWN:
-                    view_model_.move_gadget_cursor(1, rows);
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(1, rows);
                     return true;
                 case LV_KEY_ENTER:
-                    screen::arm_loadout_action(view_model_, screen::LoadoutAction::Deploy);
+                    if (view_model_.deploy_state() == 0 && rows > 0)
+                        screen::arm_loadout_action(view_model_, screen::LoadoutAction::Deploy);
                     return true;
                 case 'b':
                 case 'B':
-                    screen::arm_loadout_action(view_model_, screen::LoadoutAction::SetStartup);
+                    if (view_model_.deploy_state() == 0 && rows > 0)
+                        screen::arm_loadout_action(view_model_, screen::LoadoutAction::SetStartup);
                     return true;
                 case LV_KEY_DEL:
-                    screen::arm_loadout_action(view_model_, screen::LoadoutAction::Delete);
+                    if (view_model_.deploy_state() == 0 && rows > 0)
+                        screen::arm_loadout_action(view_model_, screen::LoadoutAction::Delete);
                     return true;
                 case 'y':
                 case 'Y':
@@ -258,14 +264,51 @@ private:
             }
         }
 
-        // Jobs screen: it polls itself, so the only key is S, "stop everything".
+        // Jobs screen: S stops all, Up/Down/Enter/Del manage stored TAS sets.
         if (view_model_.current_page() == model::AppPage::Jobs && !long_pressed) {
             switch (key) {
                 case 's':
                 case 'S':
-                    // No confirmation: stopping only ever reduces what the
-                    // attached host is being told.
                     screen::cancel_all_jobs(view_model_);
+                    return true;
+                case LV_KEY_UP:
+                    if (view_model_.deploy_state() == 0 &&
+                        screen::job_count() == 0) {
+                        view_model_.move_gadget_cursor(-1, screen::stored_tas_count());
+                    }
+                    return true;
+                case LV_KEY_DOWN:
+                    if (view_model_.deploy_state() == 0 &&
+                        screen::job_count() == 0) {
+                        view_model_.move_gadget_cursor(1, screen::stored_tas_count());
+                    }
+                    return true;
+                case LV_KEY_ENTER:
+                    if (view_model_.deploy_state() == 0 &&
+                        screen::job_count() == 0 &&
+                        screen::stored_tas_count() > 0) {
+                        screen::arm_deploy_tas(view_model_);
+                    }
+                    return true;
+                case LV_KEY_DEL:
+                case LV_KEY_BACKSPACE:
+                    if (view_model_.deploy_state() == 0 &&
+                        screen::job_count() == 0 &&
+                        screen::stored_tas_count() > 0) {
+                        screen::arm_delete_tas(view_model_);
+                    }
+                    return true;
+                case 'y':
+                case 'Y':
+                    if (view_model_.deploy_state() == 1) {
+                        view_model_.set_deploy_state(2);
+                        lv_refr_now(nullptr);
+                        if (screen::jobs_action() == screen::JobsAction::DeployTAS) {
+                            screen::confirm_deploy_tas(view_model_);
+                        } else if (screen::jobs_action() == screen::JobsAction::DeleteTAS) {
+                            screen::confirm_delete_tas(view_model_);
+                        }
+                    }
                     return true;
                 case 'n':
                 case 'N':
@@ -282,13 +325,16 @@ private:
         if (view_model_.current_page() == model::AppPage::System && !long_pressed) {
             switch (key) {
                 case LV_KEY_UP:
-                    view_model_.move_gadget_cursor(-1, screen::kSystemActionRows);
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(-1, screen::kSystemActionRows);
                     return true;
                 case LV_KEY_DOWN:
-                    view_model_.move_gadget_cursor(1, screen::kSystemActionRows);
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(1, screen::kSystemActionRows);
                     return true;
                 case LV_KEY_ENTER:
-                    screen::activate_system_row(view_model_);
+                    if (view_model_.deploy_state() == 0)
+                        screen::activate_system_row(view_model_);
                     return true;
                 case 'y':
                 case 'Y':
@@ -314,10 +360,12 @@ private:
             const int rows = screen::payload_count();
             switch (key) {
                 case LV_KEY_UP:
-                    view_model_.move_gadget_cursor(-1, rows);
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(-1, rows);
                     return true;
                 case LV_KEY_DOWN:
-                    view_model_.move_gadget_cursor(1, rows);
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(1, rows);
                     return true;
                 case LV_KEY_ENTER:
                     if (view_model_.deploy_state() == 0 && rows > 0) {
@@ -355,36 +403,57 @@ private:
         if (view_model_.current_page() == model::AppPage::Cable && !long_pressed) {
             switch (key) {
                 case LV_KEY_UP:
-                    view_model_.move_gadget_cursor(-1, screen::kGadgetRows);
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(-1, screen::kGadgetRows);
                     return true;
                 case LV_KEY_DOWN:
-                    view_model_.move_gadget_cursor(1, screen::kGadgetRows);
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(1, screen::kGadgetRows);
                     return true;
                 case LV_KEY_LEFT:
-                    view_model_.move_gadget_cursor(-3, screen::kGadgetRows);
+                    if (view_model_.deploy_state() == 1 &&
+                        screen::cable_action() == screen::CableAction::Preset) {
+                        screen::cycle_usb_preset(-1);
+                        view_model_.notify_deploy_state();
+                    } else if (view_model_.deploy_state() == 0) {
+                        view_model_.move_gadget_cursor(-3, screen::kGadgetRows);
+                    }
                     return true;
                 case LV_KEY_RIGHT:
-                    view_model_.move_gadget_cursor(3, screen::kGadgetRows);
+                    if (view_model_.deploy_state() == 1 &&
+                        screen::cable_action() == screen::CableAction::Preset) {
+                        screen::cycle_usb_preset(1);
+                        view_model_.notify_deploy_state();
+                    } else if (view_model_.deploy_state() == 0) {
+                        view_model_.move_gadget_cursor(3, screen::kGadgetRows);
+                    }
                     return true;
                 case ' ':
-                    view_model_.toggle_selected_gadget(screen::kGadgetRows);
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.toggle_selected_gadget(screen::kGadgetRows);
                     return true;
                 case LV_KEY_ENTER:
-                    // Refuse an over-budget composition here, with a reason,
-                    // rather than letting the service refuse it afterwards
-                    // with an arithmetic message and no indication of what to
-                    // turn off. The footer is already saying which it is.
                     if (view_model_.deploy_state() == 0 &&
                         !screen::selection_over_budget(view_model_)) {
-                        view_model_.set_deploy_state(1);  // ask first
+                        view_model_.set_deploy_state(1);
+                    }
+                    return true;
+                case 'l':
+                case 'L':
+                    if (view_model_.deploy_state() == 0) {
+                        screen::arm_usb_preset(view_model_);
                     }
                     return true;
                 case 'y':
                 case 'Y':
                     if (view_model_.deploy_state() == 1) {
                         view_model_.set_deploy_state(2);
-                        lv_refr_now(nullptr);  // show "Deploying..." before we block
-                        screen::deploy_selected(view_model_);
+                        lv_refr_now(nullptr);
+                        if (screen::cable_action() == screen::CableAction::Preset) {
+                            screen::confirm_usb_preset(view_model_);
+                        } else {
+                            screen::deploy_selected(view_model_);
+                        }
                     }
                     return true;
                 case 'n':
@@ -408,12 +477,12 @@ private:
             const bool ap_up = screen::network_ap_active();
             switch (key) {
                 case LV_KEY_UP:
-                    if (!ap_up) {
+                    if (!ap_up && view_model_.deploy_state() == 0) {
                         view_model_.move_gadget_cursor(-1, rows);
                     }
                     return true;
                 case LV_KEY_DOWN:
-                    if (!ap_up) {
+                    if (!ap_up && view_model_.deploy_state() == 0) {
                         view_model_.move_gadget_cursor(1, rows);
                     }
                     return true;
@@ -422,12 +491,62 @@ private:
                         screen::arm_network_apply(view_model_);
                     }
                     return true;
+                case LV_KEY_DEL:
+                case LV_KEY_BACKSPACE:
+                    if (view_model_.deploy_state() == 0 && !ap_up && rows > 0) {
+                        screen::arm_network_delete(view_model_);
+                    }
+                    return true;
                 case 'y':
                 case 'Y':
                     if (view_model_.deploy_state() == 1) {
                         view_model_.set_deploy_state(2);
                         lv_refr_now(nullptr);
-                        screen::confirm_network_apply(view_model_);
+                        if (screen::network_action() == screen::NetworkAction::Delete) {
+                            screen::confirm_network_delete(view_model_);
+                        } else {
+                            screen::confirm_network_apply(view_model_);
+                        }
+                    }
+                    return true;
+                case 'n':
+                case 'N':
+                    if (view_model_.deploy_state() != 0) {
+                        view_model_.set_deploy_state(0);
+                    }
+                    return true;
+                default:
+                    break;
+            }
+        }
+
+        // Bluetooth screen: list of stored BT configs. Enter deploys, Del
+        // removes, same confirm band as the other list pages.
+        if (view_model_.current_page() == model::AppPage::Bluetooth && !long_pressed) {
+            const int rows = screen::bluetooth_stored_count();
+            switch (key) {
+                case LV_KEY_UP:
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(-1, rows);
+                    return true;
+                case LV_KEY_DOWN:
+                    if (view_model_.deploy_state() == 0)
+                        view_model_.move_gadget_cursor(1, rows);
+                    return true;
+                case LV_KEY_ENTER:
+                    if (view_model_.deploy_state() == 0 && rows > 0)
+                        screen::arm_bluetooth_action(view_model_, screen::BluetoothAction::Deploy);
+                    return true;
+                case LV_KEY_DEL:
+                    if (view_model_.deploy_state() == 0 && rows > 0)
+                        screen::arm_bluetooth_action(view_model_, screen::BluetoothAction::Delete);
+                    return true;
+                case 'y':
+                case 'Y':
+                    if (view_model_.deploy_state() == 1) {
+                        view_model_.set_deploy_state(2);
+                        lv_refr_now(nullptr);
+                        screen::confirm_bluetooth_action(view_model_);
                     }
                     return true;
                 case 'n':

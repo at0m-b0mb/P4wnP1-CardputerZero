@@ -40,6 +40,7 @@ std::vector<std::string> g_payloads;
 std::string g_message;
 bool g_message_is_warning = false;
 int g_running_jobs = 0;
+int g_bash_script_count = 0;
 
 } // namespace
 
@@ -117,6 +118,8 @@ void PayloadsScreen::build_content(lv_obj_t* content) {
     g_payloads = client.list_payloads();
     const service::StatusSnapshot s = client.fetch_status();
     g_running_jobs = s.jobs_running;
+    const service::Listing bash = client.list_bash_scripts();
+    g_bash_script_count = bash.ok ? static_cast<int>(bash.items.size()) : 0;
 
     // Reuse the Cable screen's cursor: only one list is ever on screen, and a
     // second cursor subject would be a second thing to keep in step.
@@ -148,7 +151,7 @@ void PayloadsScreen::render() {
 
     if (g_payloads.empty()) {
         auto* none = lv_label_create(content_);
-        lv_label_set_text(none, "No payloads");
+        lv_label_set_text(none, "No HID payloads");
         lv_obj_set_style_text_font(none, face(f_value), 0);
         lv_obj_set_style_text_color(none, p.text_secondary, 0);
         lv_obj_align(none, LV_ALIGN_TOP_LEFT, metric::kGutter, 6);
@@ -160,6 +163,16 @@ void PayloadsScreen::render() {
         lv_obj_set_width(why, kScreenWidth - (metric::kGutter * 2));
         lv_label_set_long_mode(why, LV_LABEL_LONG_WRAP);
         lv_obj_align(why, LV_ALIGN_TOP_LEFT, metric::kGutter, 25);
+
+        if (g_bash_script_count > 0) {
+            char bash[40];
+            std::snprintf(bash, sizeof(bash), "%d bash scripts on device", g_bash_script_count);
+            auto* b = lv_label_create(content_);
+            lv_label_set_text(b, bash);
+            lv_obj_set_style_text_font(b, face(f_note), 0);
+            lv_obj_set_style_text_color(b, p.text_disabled, 0);
+            lv_obj_align(b, LV_ALIGN_TOP_LEFT, metric::kGutter, 50);
+        }
         return;
     }
 

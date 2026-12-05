@@ -55,6 +55,11 @@ std::string g_last_error;
 // What custody did alongside the deploy, shown under the result.
 std::string g_custody_note;
 
+// Stored USB presets, fetched once per screen build.
+std::vector<std::string> g_usb_presets;
+int g_preset_index = 0;
+CableAction g_cable_action = CableAction::Compose;
+
 } // namespace
 
 
@@ -126,6 +131,48 @@ bool selection_over_budget(const viewmodel::BaseViewModel& view_model) {
     return used > kEndpointBudget;
 }
 
+CableAction cable_action() { return g_cable_action; }
+
+int usb_preset_count() {
+    return static_cast<int>(g_usb_presets.size());
+}
+
+void arm_usb_preset(viewmodel::BaseViewModel& view_model) {
+    if (g_usb_presets.empty() || view_model.deploy_state() != 0) {
+        return;
+    }
+    g_cable_action = CableAction::Preset;
+    view_model.set_deploy_state(1);
+}
+
+void cycle_usb_preset(int direction) {
+    if (g_usb_presets.empty()) return;
+    const int n = static_cast<int>(g_usb_presets.size());
+    g_preset_index = (g_preset_index + direction + n) % n;
+}
+
+void confirm_usb_preset(viewmodel::BaseViewModel& view_model) {
+    if (g_preset_index < 0 || g_preset_index >= static_cast<int>(g_usb_presets.size())) {
+        g_last_error = "no preset selected";
+        g_cable_action = CableAction::Compose;
+        view_model.set_deploy_state(4);
+        return;
+    }
+
+    const std::string& name = g_usb_presets[static_cast<std::size_t>(g_preset_index)];
+    service::RpcClient client(api_base(), token_path());
+    client.set_timeout_ms(8000);
+    const service::ActionOutcome out = client.deploy_stored_usb_settings(name);
+    g_last_error = out.error;
+    g_custody_note.clear();
+
+    if (out.ok) {
+        g_custody_note = "Applied USB preset: " + name;
+    }
+    g_cable_action = CableAction::Compose;
+    view_model.set_deploy_state(out.ok ? 3 : 4);
+}
+
 
 CableScreen::CableScreen(viewmodel::BaseViewModel& view_model, app::AssetManager& assets)
     : BaseScreen(view_model, assets) {
@@ -142,8 +189,14 @@ void CableScreen::state_changed(lv_observer_t* observer, lv_subject_t*) {
 void CableScreen::build_content(lv_obj_t* content) {
     content_ = content;
 
-    // Selection and cursor both live in the view model, so they survive this
-    // screen being torn down and rebuilt when the page changes.
+    service::RpcClient client(api_base(), token_path());
+    client.set_timeout_ms(1500);
+    const service::Listing presets = client.list_stored_usb_settings();
+    if (presets.ok) {
+        g_usb_presets = presets.items;
+    }
+    g_preset_index = 0;
+
     lv_subject_add_observer_obj(view_model().gadget_mask_subject(), state_changed, content, this);
     lv_subject_add_observer_obj(view_model().gadget_cursor_subject(), state_changed, content, this);
     lv_subject_add_observer_obj(view_model().deploy_state_subject(), state_changed, content, this);
@@ -279,18 +332,20 @@ void CableScreen::render() {
 
     const char* message = nullptr;
     lv_color_t tone = p.text_disabled;
+    std::string preset_prompt;
     switch (deploy_state) {
         case 1:
-            // The consequence is named, because re-enumeration is something
-            // the attached host notices and the operator may not expect.
-            // Naming the second consequence only when it applies. A
-            // keyboard-only gadget does not pause NetworkManager, and
-            // warning about it anyway would train the operator to ignore
-            // the line that matters.
-            message = selection_carries_network(view_model())
-                          ? "Deploy? USB re-enumerates and NetworkManager pauses."
-                          : "Deploy? The host's USB link re-enumerates.";
-            tone = p.brass;
+            if (g_cable_action == CableAction::Preset) {
+                const std::string& pname = g_usb_presets[static_cast<std::size_t>(g_preset_index)];
+                preset_prompt = "Load USB preset \"" + pname + "\"?";
+                message = preset_prompt.c_str();
+                tone = p.brass;
+            } else {
+                message = selection_carries_network(view_model())
+                              ? "Deploy? USB re-enumerates and NetworkManager pauses."
+                              : "Deploy? The host's USB link re-enumerates.";
+                tone = p.brass;
+            }
             break;
         case 2: message = "Deploying..."; tone = p.text_secondary; break;
         case 3:
@@ -303,9 +358,21 @@ void CableScreen::render() {
             tone = p.error;
             break;
         default:
-            message = over ? "Over budget. Turn something off before deploying."
-                           : "Not deployed. Nothing has changed on the host.";
-            tone = over ? p.error : p.text_disabled;
+            if (over) {
+                message = "Over budget. Turn something off before deploying.";
+                tone = p.error;
+            } else if (!g_usb_presets.empty()) {
+                char buf[64];
+                std::snprintf(buf, sizeof(buf), "%d stored USB preset%s.  L to load.",
+                              static_cast<int>(g_usb_presets.size()),
+                              g_usb_presets.size() == 1 ? "" : "s");
+                preset_prompt = buf;
+                message = preset_prompt.c_str();
+                tone = p.text_disabled;
+            } else {
+                message = "Not deployed. Nothing has changed on the host.";
+                tone = p.text_disabled;
+            }
             break;
     }
 
@@ -351,7 +418,13 @@ void CableScreen::render() {
 
     if (deploy_state == 1) {
         auto* keys = lv_label_create(band);
-        lv_label_set_text(keys, "Y deploy    N cancel");
+        if (g_cable_action == CableAction::Preset && g_usb_presets.size() > 1) {
+            lv_label_set_text(keys, "Y load    N cancel    \xE2\x86\x90\xE2\x86\x92 cycle");
+        } else if (g_cable_action == CableAction::Preset) {
+            lv_label_set_text(keys, "Y load    N cancel");
+        } else {
+            lv_label_set_text(keys, "Y deploy    N cancel");
+        }
         lv_obj_set_style_text_font(keys, face(f_note), 0);
         lv_obj_set_style_text_color(keys, p.text_secondary, 0);
         lv_obj_align(keys, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 1));

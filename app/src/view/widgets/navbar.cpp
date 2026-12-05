@@ -63,10 +63,11 @@ constexpr std::array<ShortcutSpec, 4> kLoadoutShortcuts = {{
     {"Tab", "Next"},
 }};
 
-constexpr std::array<ShortcutSpec, 3> kJobShortcuts = {{
+constexpr std::array<ShortcutSpec, 4> kJobShortcuts = {{
     {"ESC", "Back"},
-    {"S", "Stop all"},
-    {"Tab", "Next page"},
+    {"Enter", "Apply"},
+    {"Del", "Delete"},
+    {"Tab", "Next"},
 }};
 
 constexpr std::array<ShortcutSpec, 3> kSystemShortcuts = {{
@@ -79,10 +80,11 @@ constexpr std::array<ShortcutSpec, 3> kSystemShortcuts = {{
 // up. The hint set is the same either way -- Enter means "apply the one under
 // the cursor" when picking, and "turn AP off and go back" when the AP is on;
 // the on-screen confirm band spells out which it is.
-constexpr std::array<ShortcutSpec, 3> kNetworkShortcuts = {{
+constexpr std::array<ShortcutSpec, 4> kNetworkShortcuts = {{
     {"ESC", "Back"},
     {"Enter", "Apply"},
-    {"Tab", "Next page"},
+    {"Del", "Delete"},
+    {"Tab", "Next"},
 }};
 
 // The hint bar replaces the icon row on every page that has keys worth

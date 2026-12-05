@@ -1,0 +1,17 @@
+[Unit]
+Description=@APP_DISPLAY_NAME@ on-device panel
+# The launch wrapper stops APPLaunch with an explicit `systemctl --user stop`,
+# which suppresses Restart=always. A Conflicts= directive here would cause a
+# dependency-based stop instead, which systemd treats as restartable -- so
+# APPLaunch comes back after RestartSec and kills the panel via the reverse
+# conflict. The wrapper handles both transitions and clears the framebuffer
+# in between.
+
+[Service]
+Type=simple
+ExecStart=/usr/libexec/@PROJECT_NAME@/launch
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=default.target

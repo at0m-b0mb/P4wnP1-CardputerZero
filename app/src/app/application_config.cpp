@@ -103,6 +103,13 @@ bool load_application_config(const std::string& path,
                 return false;
             }
         }
+        else if (section == "application" && key == "network_mode") {
+            // A closed set. Anything else loads as the safe default rather than
+            // failing the whole config, so a newer build's value (or a typo)
+            // never leaves the panel unable to start.
+            const auto value = lowercase(trim(line.substr(separator + 1)));
+            config.network_mode = (value == "share") ? "share" : "normal";
+        }
     }
 
     return true;
@@ -139,6 +146,7 @@ bool save_application_config(const std::string& path,
     const std::vector<std::pair<std::string, std::string>> managed = {
         {"dark_mode", config.dark_mode ? "yes" : "no"},
         {"setup_shown", config.setup_shown ? "yes" : "no"},
+        {"network_mode", config.network_mode},
     };
     std::vector<bool> written(managed.size(), false);
 

@@ -21,13 +21,14 @@ int page_to_int(model::AppPage page) {
 // how many there are, and (with the Tab hint) that more exist.
 std::string page_title(model::AppPage page) {
     switch (page) {
-        case model::AppPage::Status:   return "P4wnP1  1/7";
-        case model::AppPage::Cable:    return "USB Cable  2/7";
-        case model::AppPage::Payloads: return "Payloads  3/7";
-        case model::AppPage::Loadouts: return "Loadouts  4/7";
-        case model::AppPage::Jobs:     return "Jobs  5/7";
-        case model::AppPage::System:   return "System  6/7";
-        case model::AppPage::Network:  return "Network  7/7";
+        case model::AppPage::Status:    return "P4wnP1  1/8";
+        case model::AppPage::Cable:     return "USB Cable  2/8";
+        case model::AppPage::Payloads:  return "Payloads  3/8";
+        case model::AppPage::Loadouts:  return "Loadouts  4/8";
+        case model::AppPage::Jobs:      return "Jobs  5/8";
+        case model::AppPage::System:    return "System  6/8";
+        case model::AppPage::Network:   return "Network  7/8";
+        case model::AppPage::Bluetooth: return "Bluetooth  8/8";
     }
     return "P4wnP1";
 }
@@ -131,6 +132,10 @@ int32_t BaseViewModel::deploy_state() const {
 
 void BaseViewModel::set_deploy_state(int32_t state) {
     deploy_state_subject_.set(state);
+}
+
+void BaseViewModel::notify_deploy_state() {
+    deploy_state_subject_.notify();
 }
 
 lv_subject_t* BaseViewModel::bold_text_subject() {

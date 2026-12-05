@@ -23,13 +23,17 @@ enum class AppPage {
     // phone joins with a scan rather than by typing a 20-character PSK on a
     // 46-key keyboard, then opens http://172.24.0.1:8000 for the full web
     // console.
-    Network  = 6,
+    Network    = 6,
+    // Bluetooth controller info and stored BT configs. The engine manages the
+    // radio (powered, discoverable, NAP, BLE); the panel lists stored configs
+    // and deploys or deletes them, same as it does for Wi-Fi.
+    Bluetooth  = 7,
 };
 
 // Pages in the order the page key walks them, and how many there are. Kept
 // here so the navbar, the help popup and the screen manager cannot disagree
 // about what exists.
-constexpr int kAppPageCount = 7;
+constexpr int kAppPageCount = 8;
 
 class BaseModel {
 public:
