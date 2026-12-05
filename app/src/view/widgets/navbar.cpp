@@ -76,15 +76,14 @@ constexpr std::array<ShortcutSpec, 3> kSystemShortcuts = {{
     {"Tab", "Next page"},
 }};
 
-// Network page: list of stored Wi-Fi configs, or the QR+creds when the AP is
-// up. The hint set is the same either way -- Enter means "apply the one under
-// the cursor" when picking, and "turn AP off and go back" when the AP is on;
-// the on-screen confirm band spells out which it is.
+// Network page: Wi-Fi or Ethernet view, toggled by E. Enter applies, Del
+// deletes, same confirm band on both. When the AP is up, Enter means
+// "turn AP off and go back".
 constexpr std::array<ShortcutSpec, 4> kNetworkShortcuts = {{
     {"ESC", "Back"},
     {"Enter", "Apply"},
     {"Del", "Delete"},
-    {"Tab", "Next"},
+    {"E", "WiFi/Eth"},
 }};
 
 // The hint bar replaces the icon row on every page that has keys worth

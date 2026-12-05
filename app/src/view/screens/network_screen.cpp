@@ -42,6 +42,10 @@ std::vector<std::string> g_templates;
 bool g_listed_ok = false;      // did the shelf answer, as opposed to being empty
 std::string g_message;
 NetworkAction g_network_action = NetworkAction::Apply;
+NetworkView g_network_view = NetworkView::WiFi;
+
+std::vector<std::string> g_ethernet_configs;
+bool g_ethernet_ok = false;
 
 
 // http://172.24.0.1:8000 is where the engine serves its web UI when the AP
@@ -57,6 +61,10 @@ void refresh(service::RpcClient& client) {
     const service::Listing shelf = client.list_wifi_templates();
     g_listed_ok = shelf.ok;
     g_templates = shelf.items;
+
+    const service::Listing eth = client.list_stored_ethernet_settings();
+    g_ethernet_ok = eth.ok;
+    g_ethernet_configs = eth.items;
 }
 
 const std::string& selected_name(viewmodel::BaseViewModel& view_model) {
@@ -66,6 +74,15 @@ const std::string& selected_name(viewmodel::BaseViewModel& view_model) {
         return none;
     }
     return g_templates[static_cast<std::size_t>(cursor)];
+}
+
+const std::string& ethernet_selected_name(viewmodel::BaseViewModel& view_model) {
+    static const std::string none;
+    const int32_t cursor = view_model.gadget_cursor();
+    if (cursor < 0 || cursor >= static_cast<int32_t>(g_ethernet_configs.size())) {
+        return none;
+    }
+    return g_ethernet_configs[static_cast<std::size_t>(cursor)];
 }
 
 } // namespace
@@ -169,6 +186,89 @@ void confirm_network_delete(viewmodel::BaseViewModel& view_model) {
     g_network_action = NetworkAction::Apply;
 }
 
+NetworkView network_view() {
+    return g_network_view;
+}
+
+int ethernet_stored_count() {
+    return static_cast<int>(g_ethernet_configs.size());
+}
+
+void toggle_network_view(viewmodel::BaseViewModel& view_model) {
+    if (view_model.deploy_state() != 0) {
+        view_model.set_deploy_state(0);
+    }
+    g_network_view = (g_network_view == NetworkView::WiFi)
+                         ? NetworkView::Ethernet
+                         : NetworkView::WiFi;
+    view_model.set_gadget_cursor(0);
+    g_network_action = NetworkAction::Apply;
+}
+
+void arm_ethernet_apply(viewmodel::BaseViewModel& view_model) {
+    if (!g_ethernet_configs.empty() && view_model.deploy_state() == 0) {
+        g_network_action = NetworkAction::Apply;
+        view_model.set_deploy_state(1);
+    }
+}
+
+void arm_ethernet_delete(viewmodel::BaseViewModel& view_model) {
+    if (!g_ethernet_configs.empty() && view_model.deploy_state() == 0) {
+        g_network_action = NetworkAction::Delete;
+        view_model.set_deploy_state(1);
+    }
+}
+
+void confirm_ethernet_apply(viewmodel::BaseViewModel& view_model) {
+    const std::string name = ethernet_selected_name(view_model);
+    if (name.empty()) {
+        g_message = "nothing selected";
+        view_model.set_deploy_state(4);
+        return;
+    }
+
+    service::RpcClient client(api_base(), token_path());
+    client.set_timeout_ms(4000);
+    const service::ActionOutcome out = client.deploy_stored_ethernet_settings(name);
+
+    if (out.ok) {
+        g_message = "Applied: " + name;
+        view_model.set_deploy_state(3);
+    } else {
+        g_message = out.error;
+        view_model.set_deploy_state(4);
+    }
+}
+
+void confirm_ethernet_delete(viewmodel::BaseViewModel& view_model) {
+    const std::string name = ethernet_selected_name(view_model);
+    if (name.empty()) {
+        g_message = "nothing selected";
+        view_model.set_deploy_state(4);
+        return;
+    }
+
+    service::RpcClient client(api_base(), token_path());
+    client.set_timeout_ms(2000);
+    const service::ActionOutcome out = client.delete_stored_ethernet_settings(name);
+
+    if (out.ok) {
+        g_ethernet_configs.erase(
+            std::remove(g_ethernet_configs.begin(), g_ethernet_configs.end(), name),
+            g_ethernet_configs.end());
+        const int remaining = static_cast<int>(g_ethernet_configs.size());
+        if (view_model.gadget_cursor() >= remaining && remaining > 0) {
+            view_model.set_gadget_cursor(remaining - 1);
+        }
+        g_message = "Deleted: " + name;
+        view_model.set_deploy_state(3);
+    } else {
+        g_message = out.error;
+        view_model.set_deploy_state(4);
+    }
+    g_network_action = NetworkAction::Apply;
+}
+
 NetworkScreen::NetworkScreen(viewmodel::BaseViewModel& view_model, app::AssetManager& assets)
     : BaseScreen(view_model, assets) {
     init();
@@ -262,6 +362,72 @@ void NetworkScreen::render() {
         lv_obj_set_width(why, kScreenWidth - (metric::kGutter * 2));
         lv_label_set_long_mode(why, LV_LABEL_LONG_WRAP);
         lv_obj_align(why, LV_ALIGN_TOP_LEFT, metric::kGutter, 25);
+        goto draw_band;
+    }
+
+    // ----- Ethernet view: stored interface configurations ------------------
+    if (g_network_view == NetworkView::Ethernet) {
+        {
+            auto* heading = lv_label_create(content_);
+            lv_label_set_text(heading, "Ethernet interfaces");
+            lv_obj_set_style_text_font(heading, face(f_label), 0);
+            lv_obj_set_style_text_color(heading, p.text_secondary, 0);
+            lv_obj_align(heading, LV_ALIGN_TOP_LEFT, metric::kGutter, 1);
+
+            if (g_ethernet_ok && !g_ethernet_configs.empty()) {
+                char s[40];
+                std::snprintf(s, sizeof(s), "%d stored", static_cast<int>(g_ethernet_configs.size()));
+                auto* cnt = lv_label_create(content_);
+                lv_label_set_text(cnt, s);
+                lv_obj_set_style_text_font(cnt, face(f_note), 0);
+                lv_obj_set_style_text_color(cnt, p.text_disabled, 0);
+                lv_obj_align(cnt, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 4);
+            }
+        }
+
+        {
+            auto* rule = lv_obj_create(content_);
+            lv_obj_remove_style_all(rule);
+            lv_obj_set_size(rule, kScreenWidth - (metric::kGutter * 2), metric::kHairline);
+            lv_obj_set_style_bg_color(rule, p.border, 0);
+            lv_obj_set_style_bg_opa(rule, LV_OPA_COVER, 0);
+            lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, 19);
+        }
+
+        if (g_ethernet_configs.empty()) {
+            auto* none = lv_label_create(content_);
+            lv_label_set_text(none, g_ethernet_ok ? "No ethernet configs stored" : "shelf did not answer");
+            lv_obj_set_style_text_font(none, face(f_value), 0);
+            lv_obj_set_style_text_color(none, g_ethernet_ok ? p.text_secondary : p.error, 0);
+            lv_obj_align(none, LV_ALIGN_TOP_LEFT, metric::kGutter, 24);
+        } else {
+            const int32_t cursor = view_model().gadget_cursor();
+            const int count = static_cast<int>(g_ethernet_configs.size());
+            const int visible = list_rows_that_fit(state != 0);
+            const int first = list_first_row(cursor, count, visible);
+            for (int row = 0; row < visible && first + row < count; ++row) {
+                const int index = first + row;
+                const bool here = index == cursor;
+                const int y = kListTop + row * kListPitch;
+
+                if (here) {
+                    make_selection_band(content_, metric::kGutter - 3, y,
+                                        kScreenWidth - (metric::kGutter * 2) + 6,
+                                        face(f_value), p.brass);
+                }
+
+                auto* label = lv_label_create(content_);
+                lv_label_set_text(label, g_ethernet_configs[static_cast<std::size_t>(index)].c_str());
+                lv_obj_set_style_text_font(label, here ? face(f_value) : face(f_label), 0);
+                lv_obj_set_style_text_color(label, here ? p.text : p.text_secondary, 0);
+                lv_obj_set_width(label, kScreenWidth - (metric::kGutter * 2));
+                lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
+                lv_obj_align(label, LV_ALIGN_TOP_LEFT, metric::kGutter, y);
+            }
+        }
+
+        // The band draws the same confirm/result for Ethernet as for WiFi:
+        // the g_message and g_network_action are shared.
         goto draw_band;
     }
 
@@ -443,7 +609,18 @@ draw_band:
 
     switch (state) {
         case 1: {
-            if (g_info.ap_active) {
+            if (g_network_view == NetworkView::Ethernet) {
+                const std::string& name = ethernet_selected_name(view_model());
+                if (g_network_action == NetworkAction::Delete) {
+                    prompt = "Delete \"" + (name.empty() ? "selected" : name) + "\"?";
+                    tone = p.warning;
+                    keys = "Y delete    N cancel";
+                } else {
+                    prompt = "Apply " + (name.empty() ? "selected" : name) + "?";
+                    tone = p.brass;
+                }
+            }
+            else if (g_info.ap_active) {
                 prompt = "Turn AP off and go back to the startup Wi-Fi?";
                 tone = p.brass;
             }

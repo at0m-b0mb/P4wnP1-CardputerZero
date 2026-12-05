@@ -467,15 +467,20 @@ private:
             }
         }
 
-        // Network screen: list of stored Wi-Fi configs the operator may apply,
-        // or the QR+creds view when the AP is already up. Enter arms the
-        // confirm band (band semantics shared with Payloads/Loadouts/System);
-        // Y commits; N dismisses. When AP is up the cursor is not shown and
-        // Enter means "disarm and go back to startup Wi-Fi".
+        // Network screen: Wi-Fi or Ethernet view, toggled by E. Each has a
+        // list with Deploy (Enter) and Delete (Del) confirm bands.
         if (view_model_.current_page() == model::AppPage::Network && !long_pressed) {
-            const int rows = screen::wifi_template_count();
-            const bool ap_up = screen::network_ap_active();
+            const bool eth = screen::network_view() == screen::NetworkView::Ethernet;
+            const int rows = eth ? screen::ethernet_stored_count()
+                                 : screen::wifi_template_count();
+            const bool ap_up = !eth && screen::network_ap_active();
             switch (key) {
+                case 'e':
+                case 'E':
+                    if (view_model_.deploy_state() == 0) {
+                        screen::toggle_network_view(view_model_);
+                    }
+                    return true;
                 case LV_KEY_UP:
                     if (!ap_up && view_model_.deploy_state() == 0) {
                         view_model_.move_gadget_cursor(-1, rows);
@@ -487,14 +492,19 @@ private:
                     }
                     return true;
                 case LV_KEY_ENTER:
-                    if (view_model_.deploy_state() == 0 && (ap_up || rows > 0)) {
-                        screen::arm_network_apply(view_model_);
+                    if (view_model_.deploy_state() == 0) {
+                        if (eth) {
+                            if (rows > 0) screen::arm_ethernet_apply(view_model_);
+                        } else {
+                            if (ap_up || rows > 0) screen::arm_network_apply(view_model_);
+                        }
                     }
                     return true;
                 case LV_KEY_DEL:
                 case LV_KEY_BACKSPACE:
                     if (view_model_.deploy_state() == 0 && !ap_up && rows > 0) {
-                        screen::arm_network_delete(view_model_);
+                        if (eth) screen::arm_ethernet_delete(view_model_);
+                        else     screen::arm_network_delete(view_model_);
                     }
                     return true;
                 case 'y':
@@ -502,10 +512,16 @@ private:
                     if (view_model_.deploy_state() == 1) {
                         view_model_.set_deploy_state(2);
                         lv_refr_now(nullptr);
-                        if (screen::network_action() == screen::NetworkAction::Delete) {
-                            screen::confirm_network_delete(view_model_);
+                        if (eth) {
+                            if (screen::network_action() == screen::NetworkAction::Delete)
+                                screen::confirm_ethernet_delete(view_model_);
+                            else
+                                screen::confirm_ethernet_apply(view_model_);
                         } else {
-                            screen::confirm_network_apply(view_model_);
+                            if (screen::network_action() == screen::NetworkAction::Delete)
+                                screen::confirm_network_delete(view_model_);
+                            else
+                                screen::confirm_network_apply(view_model_);
                         }
                     }
                     return true;

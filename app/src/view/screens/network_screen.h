@@ -16,15 +16,24 @@ namespace screen {
 constexpr int kNetworkRowsVisible = 4;
 
 enum class NetworkAction { Apply = 0, Delete, };
+enum class NetworkView { WiFi = 0, Ethernet, };
 
 void arm_network_apply(viewmodel::BaseViewModel& view_model);
 void arm_network_delete(viewmodel::BaseViewModel& view_model);
 void confirm_network_apply(viewmodel::BaseViewModel& view_model);
 void confirm_network_delete(viewmodel::BaseViewModel& view_model);
 
+void arm_ethernet_apply(viewmodel::BaseViewModel& view_model);
+void arm_ethernet_delete(viewmodel::BaseViewModel& view_model);
+void confirm_ethernet_apply(viewmodel::BaseViewModel& view_model);
+void confirm_ethernet_delete(viewmodel::BaseViewModel& view_model);
+
 NetworkAction network_action();
+NetworkView network_view();
+void toggle_network_view(viewmodel::BaseViewModel& view_model);
 
 int wifi_template_count();
+int ethernet_stored_count();
 bool network_ap_active();
 
 class NetworkScreen : public BaseScreen {
