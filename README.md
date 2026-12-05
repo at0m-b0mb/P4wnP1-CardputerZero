@@ -24,7 +24,7 @@ device's own Wi-Fi settings keep working.
 ## See it running
 
 <p align="center">
-  <img src="images/tour.gif" alt="A tour of all six screens" width="100%">
+  <img src="images/tour.gif" alt="A tour of all eight screens" width="100%">
 </p>
 
 Every frame is a real 320×170 framebuffer, scaled by an integer factor. Drive it yourself:
@@ -90,7 +90,7 @@ working in either position, because Wi-Fi is not on the USB bus.
 | **Payloads** | list stored HID scripts and run one against the attached host |
 | **Loadouts** | apply a saved bundle of USB, network and reflex settings; pin one to boot with **B**; delete one |
 | **Jobs** | stored trigger-action sets: browse, deploy and delete them; stop all running jobs with **S** |
-| **System** | identify (LED blink), database backup / restore, reboot and shutdown — five actions on a cursor list |
+| **System** | identify (LED blink), database backup / restore, three toggles (auto-start, hotspot, boot default), reboot and shutdown — eight actions on a cursor list |
 | **Network** | stored Wi-Fi configs — apply or delete; when an AP is up, shows a QR code so a phone can join. Press **E** to switch to Ethernet interface settings |
 | **Bluetooth** | stored Bluetooth configs — apply or delete; shows radio status (powered, discoverable, LE, NAP) |
 

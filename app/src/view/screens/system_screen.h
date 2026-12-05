@@ -24,12 +24,14 @@ enum class SystemAction {
     Identify = 0,  // blink the LED, so you can tell which board is this one
     DBBackup,
     AutoStart,
+    Hotspot,
+    BootDefault,
     DBRestore,
     Reboot,
     Shutdown,
 };
 
-constexpr int kSystemActionRows = 6;
+constexpr int kSystemActionRows = 8;
 
 // Arm the confirm band for the row under the cursor. Identify needs no
 // confirmation and runs immediately, because blinking an LED is not a thing

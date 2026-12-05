@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <string>
+#include <vector>
 
 #ifndef P4WNP1_PANEL_VERSION
 #define P4WNP1_PANEL_VERSION "unknown"
@@ -53,12 +54,14 @@ struct RowSpec {
 };
 
 const RowSpec kRows[kSystemActionRows] = {
-    {"Identify",   false},
-    {"DB Backup",  false},
-    {"Auto-start", false},
-    {"DB Restore", true},
-    {"Reboot",     true},
-    {"Shut down",  true},
+    {"Identify",     false},
+    {"DB Backup",    false},
+    {"Auto-start",   false},
+    {"Hotspot",      false},
+    {"Boot default", false},
+    {"DB Restore",   true},
+    {"Reboot",       true},
+    {"Shut down",    true},
 };
 
 constexpr int kGroupGap = 4;
@@ -71,6 +74,28 @@ void probe_autostart() {
         "systemctl --user is-enabled p4wnp1_panel-gate.timer >/dev/null 2>&1");
     g_autostart_known = true;
     g_autostart_on = (rc == 0);
+}
+
+bool g_hotspot_known = false;
+bool g_hotspot_on    = false;
+std::vector<std::string> g_wifi_templates;
+
+bool g_boot_default_known = false;
+bool g_boot_default_on    = false;
+std::string g_startup_loadout;
+
+void probe_hotspot_and_boot(service::RpcClient& client) {
+    auto wifi = client.fetch_wifi_info();
+    g_hotspot_known = wifi.ok;
+    g_hotspot_on = wifi.ap_active;
+
+    auto shelf = client.list_wifi_templates();
+    if (shelf.ok) g_wifi_templates = shelf.items;
+
+    auto boot = client.startup_loadout();
+    g_boot_default_known = boot.ok;
+    g_boot_default_on = boot.ok && boot.items.empty();
+    g_startup_loadout = boot.items.empty() ? std::string() : boot.items.front();
 }
 
 std::string g_backup_name;
@@ -136,12 +161,60 @@ void activate_system_row(viewmodel::BaseViewModel& view_model) {
         return;
     }
 
+    if (g_pending == SystemAction::Hotspot) {
+        view_model.set_deploy_state(1);
+        return;
+    }
+
+    if (g_pending == SystemAction::BootDefault) {
+        service::RpcClient client(api_base(), token_path());
+        client.set_timeout_ms(2000);
+        service::ActionOutcome out;
+        if (g_boot_default_on) {
+            if (g_startup_loadout.empty()) {
+                g_message = "No previous startup loadout to restore.";
+                view_model.set_deploy_state(4);
+                return;
+            }
+            out = client.set_startup_loadout(g_startup_loadout);
+        } else {
+            out = client.set_startup_loadout("");
+        }
+        probe_hotspot_and_boot(client);
+        g_message = out.ok
+            ? (g_boot_default_on ? "Boots with defaults." : "Boots with " + g_startup_loadout + ".")
+            : out.error;
+        view_model.set_deploy_state(out.ok ? 3 : 4);
+        return;
+    }
+
     view_model.set_deploy_state(1);
 }
 
 void confirm_system_action(viewmodel::BaseViewModel& view_model) {
     service::RpcClient client(api_base(), token_path());
     client.set_timeout_ms(4000);
+
+    if (g_pending == SystemAction::Hotspot) {
+        client.set_timeout_ms(6000);
+        service::ActionOutcome out;
+        if (g_hotspot_on) {
+            out = client.deploy_loadout("startup");
+        } else {
+            if (g_wifi_templates.empty()) {
+                g_message = "No Wi-Fi configs stored. Save one from the web UI.";
+                view_model.set_deploy_state(4);
+                return;
+            }
+            out = client.deploy_wifi_template(g_wifi_templates.front());
+        }
+        probe_hotspot_and_boot(client);
+        g_message = out.ok
+            ? (g_hotspot_on ? "Hotspot is up." : "Hotspot turned off.")
+            : out.error;
+        view_model.set_deploy_state(out.ok ? 3 : 4);
+        return;
+    }
 
     // DB operations return control to the screen.
     if (g_pending == SystemAction::DBBackup) {
@@ -204,6 +277,7 @@ void SystemScreen::build_content(lv_obj_t* content) {
     g_service_up = client.reachable();
     g_checked = true;
     probe_autostart();
+    probe_hotspot_and_boot(client);
 
     lv_subject_add_observer_obj(view_model().gadget_cursor_subject(), state_changed, content, this);
     lv_subject_add_observer_obj(view_model().deploy_state_subject(), state_changed, content, this);
@@ -290,7 +364,8 @@ void SystemScreen::render() {
             name, here ? (grave ? p.error : p.text) : p.text_secondary, 0);
         lv_obj_align(name, LV_ALIGN_TOP_LEFT, metric::kGutter, y);
 
-        if (index == static_cast<int>(SystemAction::AutoStart) && g_autostart_known) {
+        // Toggle switches for the three boolean rows
+        const auto draw_toggle = [&](int ty, bool on) {
             constexpr int kSwW = 18, kSwH = 9, kSwKnob = 5;
             const int sw_x = kScreenWidth - metric::kGutter - kSwW;
             const int sw_vy = (lv_font_get_line_height(face(f_label)) - kSwH) / 2;
@@ -298,8 +373,8 @@ void SystemScreen::render() {
             lv_obj_remove_style_all(sw_track);
             lv_obj_set_size(sw_track, kSwW, kSwH);
             lv_obj_set_style_radius(sw_track, kSwH / 2, 0);
-            lv_obj_align(sw_track, LV_ALIGN_TOP_LEFT, sw_x, y + sw_vy);
-            if (g_autostart_on) {
+            lv_obj_align(sw_track, LV_ALIGN_TOP_LEFT, sw_x, ty + sw_vy);
+            if (on) {
                 lv_obj_set_style_bg_color(sw_track, p.brass, 0);
                 lv_obj_set_style_bg_opa(sw_track, LV_OPA_COVER, 0);
             } else {
@@ -312,8 +387,8 @@ void SystemScreen::render() {
             lv_obj_set_size(sw_knob, kSwKnob, kSwKnob);
             lv_obj_set_style_radius(sw_knob, LV_RADIUS_CIRCLE, 0);
             lv_obj_set_style_bg_opa(sw_knob, LV_OPA_COVER, 0);
-            const int sw_ky = y + sw_vy + (kSwH - kSwKnob) / 2;
-            if (g_autostart_on) {
+            const int sw_ky = ty + sw_vy + (kSwH - kSwKnob) / 2;
+            if (on) {
                 lv_obj_set_style_bg_color(sw_knob, p.background, 0);
                 lv_obj_align(sw_knob, LV_ALIGN_TOP_LEFT,
                              sw_x + kSwW - kSwKnob - 2, sw_ky);
@@ -321,7 +396,14 @@ void SystemScreen::render() {
                 lv_obj_set_style_bg_color(sw_knob, p.text_disabled, 0);
                 lv_obj_align(sw_knob, LV_ALIGN_TOP_LEFT, sw_x + 2, sw_ky);
             }
-        }
+        };
+
+        if (index == static_cast<int>(SystemAction::AutoStart) && g_autostart_known)
+            draw_toggle(y, g_autostart_on);
+        if (index == static_cast<int>(SystemAction::Hotspot) && g_hotspot_known)
+            draw_toggle(y, g_hotspot_on);
+        if (index == static_cast<int>(SystemAction::BootDefault) && g_boot_default_known)
+            draw_toggle(y, g_boot_default_on);
     }
 
     if (state == 0) {
@@ -350,6 +432,12 @@ void SystemScreen::render() {
                 case SystemAction::DBRestore:
                     prompt = "Restore the most recent backup? This overwrites live data.";
                     tone = p.error;
+                    break;
+                case SystemAction::Hotspot:
+                    prompt = g_hotspot_on
+                        ? "Turn hotspot off? Networking returns to startup."
+                        : "Turn hotspot on? A phone can join and open the web UI.";
+                    tone = p.brass;
                     break;
                 default:
                     prompt = "Confirm?";

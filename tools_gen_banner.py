@@ -262,18 +262,18 @@ def render_banner(path, dark):
     print(f"  {os.path.basename(path)}  {W}x{H}  ({'dark' if dark else 'light'})")
 
 
-# All six screens, three across and two down. A single row of six would have
-# to shrink each shot below the point where its text is readable, and a shot
-# nobody can read is decoration rather than evidence.
+# All eight screens, four across and two down.
 SCREEN_GRID = [
-    ("status-live", "Status",   "what the service reports"),
-    ("cable",       "Cable",    "compose a USB gadget"),
-    ("payloads",    "Payloads", "run a stored HID script"),
-    ("loadouts",    "Loadouts", "apply a saved bundle"),
-    ("jobs",        "Jobs",     "what is running now"),
-    ("system",      "System",   "identify, reboot, shut down"),
+    ("status-live", "Status",    "what the service reports"),
+    ("cable",       "Cable",     "compose a USB gadget"),
+    ("payloads",    "Payloads",  "run a stored HID script"),
+    ("loadouts",    "Loadouts",  "apply a saved bundle"),
+    ("jobs",        "Jobs",      "what is running now"),
+    ("system",      "System",    "three toggles, two ways out"),
+    ("network",     "Network",   "stored Wi-Fi templates"),
+    ("bluetooth",   "Bluetooth", "Bluetooth stack state"),
 ]
-SCREEN_COLS = 3
+SCREEN_COLS = 4
 
 
 def render_screens(path, dark):
@@ -330,7 +330,7 @@ def render_flow(path, dark):
     keys, it is that the two destructive actions sit behind the same confirm
     shape, and that Esc means 'dismiss' before it means 'back'."""
     p = panel(dark)
-    W, H = 2200, 1560
+    W, H = 2800, 1560
     img = Image.new("RGB", (W, H), p["bg"])
     d = ImageDraw.Draw(img)
 
@@ -377,12 +377,23 @@ def render_flow(path, dark):
         ("System", "the device itself", [
             ("Up Dn", "move between actions"),
             ("Enter", "do it, after a confirm"),
-            ("", "Reboot and shutdown end"),
-            ("", "the session drawing this."),
+            ("", "Three toggles: auto-start,"),
+            ("", "hotspot, boot default."),
+        ]),
+        ("Network", "Wi-Fi templates", [
+            ("Up Dn", "move between templates"),
+            ("Enter", "deploy, after a confirm"),
+            ("Del", "delete, after a confirm"),
+            ("E", "toggle Wi-Fi / Ethernet"),
+        ]),
+        ("Bluetooth", "BT stack state", [
+            ("", "What the Bluetooth stack"),
+            ("", "reports. Scan results"),
+            ("", "update live."),
         ]),
     ]
 
-    COLS = 3
+    COLS = 4
     row_h, row_gap = 300, 96
     centres = []
     for i, (name, kind, rows) in enumerate(pages):
@@ -407,15 +418,19 @@ def render_flow(path, dark):
     # the end of one row to the start of the next, and the wrap from the last
     # page back to the first, are said in words rather than drawn as cables
     # across the whole figure, which would cross everything else.
-    for row in range(2):
+    n_pages = len(pages)
+    n_rows = (n_pages + COLS - 1) // COLS
+    for row in range(n_rows):
         for col in range(COLS - 1):
             i = row * COLS + col
+            if i + 1 >= n_pages:
+                break
             y_mid = centres[i][1] + 150
             arrow(d, centres[i][2] + 10, y_mid, centres[i + 1][0] - 10, y_mid, p["brass"])
             d.text((centres[i][2] + 20, y_mid - 42), "Tab", font=f_key, fill=p["brass"])
 
-    wrap_y = top + 2 * row_h + row_gap + 34
-    d.text((col_x0, wrap_y), "Tab wraps: Payloads to Loadouts, and System back to Status.",
+    wrap_y = top + n_rows * row_h + (n_rows - 1) * row_gap + 34
+    d.text((col_x0, wrap_y), "Tab wraps: Loadouts to Jobs, and Bluetooth back to Status.",
            font=f_note, fill=p["ink2"])
 
     # --- the confirm shape, shared by both destructive actions ------------
