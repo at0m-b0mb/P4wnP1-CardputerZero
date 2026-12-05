@@ -15,9 +15,10 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <string>
-#include <vector>
+
 
 #ifndef P4WNP1_PANEL_VERSION
 #define P4WNP1_PANEL_VERSION "unknown"
@@ -119,20 +120,73 @@ void probe_autostart() {
 
 bool g_hotspot_known = false;
 bool g_hotspot_on    = false;
-std::vector<std::string> g_wifi_templates;
 
 bool g_boot_default_known = false;
 bool g_boot_default_on    = false;
 std::string g_startup_loadout;
 
-void probe_hotspot_and_boot(service::RpcClient& client) {
-    auto wifi = client.fetch_wifi_info();
-    g_hotspot_known = wifi.ok;
-    g_hotspot_on = wifi.ap_active;
+constexpr const char* kShareHotspot = "/usr/libexec/p4wnp1_panel/share-hotspot";
+constexpr const char* kHotspotConf  = "/etc/p4wnp1_panel/sharehotspot.conf";
+constexpr const char* kHotspotUnit  = "p4wnp1_panel-sharehotspot.service";
 
-    auto shelf = client.list_wifi_templates();
-    if (shelf.ok) g_wifi_templates = shelf.items;
+void probe_hotspot() {
+    g_hotspot_known = false;
+    g_hotspot_on = false;
+    std::string status_cmd = std::string(kShareHotspot) + " status 2>/dev/null";
+    FILE* pipe = popen(status_cmd.c_str(), "r");
+    if (!pipe) return;
+    char buf[256];
+    while (std::fgets(buf, sizeof(buf), pipe)) {
+        if (std::strncmp(buf, "active=", 7) == 0) {
+            g_hotspot_known = true;
+            g_hotspot_on = (std::strncmp(buf + 7, "yes", 3) == 0);
+            break;
+        }
+    }
+    pclose(pipe);
+}
 
+std::string hotspot_failure_reason() {
+    FILE* pipe = popen("journalctl -t p4wnp1-sharehotspot -n 1 -o cat --since -60s 2>/dev/null", "r");
+    std::string last;
+    if (pipe) {
+        char buf[256];
+        while (std::fgets(buf, sizeof(buf), pipe)) last = buf;
+        pclose(pipe);
+    }
+    if (last.find("another hostapd") != std::string::npos)
+        return "Another AP already holds the radio.";
+    if (last.find("not connected") != std::string::npos)
+        return "Join a Wi-Fi network first. Nothing to share.";
+    if (last.find("hostapd failed") != std::string::npos)
+        return "The radio refused the hotspot.";
+    return "Hotspot did not come up.";
+}
+
+bool is_safe_conf_value(const std::string& s) {
+    if (s.empty()) return false;
+    for (unsigned char c : s) {
+        if (c == '\'' || c == '"' || c == '\\' || c == '$' || c == '`' ||
+            c == '\n' || c == '\r' || c == 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool write_hotspot_conf(const std::string& ssid, const std::string& psk) {
+    if (!is_safe_conf_value(ssid) || !is_safe_conf_value(psk)) return false;
+    FILE* f = std::fopen(kHotspotConf, "w");
+    if (!f) return false;
+    std::fprintf(f, "SSID=\"%s\"\n", ssid.c_str());
+    std::fprintf(f, "PSK=\"%s\"\n", psk.c_str());
+    std::fprintf(f, "DNS_SERVERS=\"1.1.1.1,8.8.8.8\"\n");
+    std::fprintf(f, "BACKSTOP_SECS=120\n");
+    std::fclose(f);
+    return true;
+}
+
+void probe_boot(service::RpcClient& client) {
     auto boot = client.startup_loadout();
     g_boot_default_known = boot.ok;
     g_boot_default_on = boot.ok && boot.items.empty();
@@ -221,7 +275,7 @@ void activate_system_row(viewmodel::BaseViewModel& view_model) {
         } else {
             out = client.set_startup_loadout("");
         }
-        probe_hotspot_and_boot(client);
+        probe_boot(client);
         g_message = out.ok
             ? (g_boot_default_on ? "Boots with defaults." : "Boots with " + g_startup_loadout + ".")
             : out.error;
@@ -237,30 +291,45 @@ void confirm_system_action(viewmodel::BaseViewModel& view_model) {
     client.set_timeout_ms(4000);
 
     if (g_pending == SystemAction::Hotspot) {
-        client.set_timeout_ms(6000);
-        service::ActionOutcome out;
         if (g_hotspot_on) {
-            out = client.deploy_loadout("startup");
+            std::string cmd = "systemctl stop ";
+            cmd += kHotspotUnit;
+            cmd += " >/dev/null 2>&1";
+            std::system(cmd.c_str());
+            probe_hotspot();
+            // Stopping an inactive unit runs no ExecStop, so a hotspot brought up
+            // outside the unit would survive; tear it down directly.
+            if (g_hotspot_on) {
+                std::string down = std::string(kShareHotspot) + " down >/dev/null 2>&1";
+                std::system(down.c_str());
+                probe_hotspot();
+            }
+            g_message = !g_hotspot_on ? "Hotspot turned off." : "Could not stop hotspot.";
+            view_model.set_deploy_state(!g_hotspot_on ? 3 : 4);
         } else {
-            auto shelf = client.list_wifi_templates();
-            if (shelf.ok) g_wifi_templates = shelf.items;
-
-            if (g_wifi_templates.empty()) {
-                g_message = "No Wi-Fi configs stored. Save one from the web UI.";
+            client.set_timeout_ms(2000);
+            auto wifi = client.fetch_wifi_info();
+            if (!wifi.ok || wifi.ap_psk.size() < 8) {
+                g_message = wifi.ok
+                    ? "Engine AP passphrase too short. Set one in the web UI."
+                    : "Could not read engine Wi-Fi settings.";
                 view_model.set_deploy_state(4);
                 return;
             }
-            out = client.deploy_wifi_template(g_wifi_templates.front());
+            if (!write_hotspot_conf(wifi.ap_ssid, wifi.ap_psk)) {
+                g_message = "Could not write hotspot config.";
+                view_model.set_deploy_state(4);
+                return;
+            }
+            std::string cmd = "systemctl start ";
+            cmd += kHotspotUnit;
+            cmd += " >/dev/null 2>&1";
+            std::system(cmd.c_str());
+            probe_hotspot();
+            g_message = g_hotspot_on ? "Hotspot is up. Same name and key as the QR."
+                                     : hotspot_failure_reason();
+            view_model.set_deploy_state(g_hotspot_on ? 3 : 4);
         }
-        const bool was_on = g_hotspot_on;
-        if (out.ok) {
-            g_hotspot_on = !was_on;
-            g_hotspot_known = true;
-        }
-        g_message = out.ok
-            ? (g_hotspot_on ? "Hotspot is up." : "Hotspot turned off.")
-            : out.error;
-        view_model.set_deploy_state(out.ok ? 3 : 4);
         return;
     }
 
@@ -325,7 +394,8 @@ void SystemScreen::build_content(lv_obj_t* content) {
     g_service_up = client.reachable();
     g_checked = true;
     probe_autostart();
-    probe_hotspot_and_boot(client);
+    probe_hotspot();
+    probe_boot(client);
 
     lv_subject_add_observer_obj(view_model().gadget_cursor_subject(), state_changed, content, this);
     lv_subject_add_observer_obj(view_model().deploy_state_subject(), state_changed, content, this);
@@ -483,7 +553,7 @@ void SystemScreen::render() {
                     break;
                 case SystemAction::Hotspot:
                     prompt = g_hotspot_on
-                        ? "Turn hotspot off? Networking returns to startup."
+                        ? "Turn hotspot off? Anything joined to it drops off."
                         : "Turn hotspot on? A phone can join and open the web UI.";
                     tone = p.brass;
                     break;

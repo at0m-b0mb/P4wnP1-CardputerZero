@@ -52,6 +52,7 @@ DHCP_HI=192.168.44.150
 RUN_DIR=/run/p4wnp1_panel
 HOSTAPD_CONF="${RUN_DIR}/sharehotspot-hostapd.conf"
 HOSTAPD_PID="${RUN_DIR}/sharehotspot-hostapd.pid"
+HOSTAPD_LOG="${RUN_DIR}/sharehotspot-hostapd.log"
 DNSMASQ_PID="${RUN_DIR}/sharehotspot-dnsmasq.pid"
 DNSMASQ_LEASES="${RUN_DIR}/sharehotspot-dnsmasq.leases"
 STATE_FILE="${RUN_DIR}/sharehotspot.state"
@@ -177,6 +178,16 @@ up() {
         return 1
     fi
 
+    # The BCM43439 allows ONE AP interface (iw: #{ AP } <= 1). If another hostapd
+    # already holds it -- e.g. the engine's own AP on wlan0 -- ours is refused,
+    # and the failed bring-up knocks the uplink off the network on the way out.
+    # A zombie (stat Z) holds nothing, and its parent may never reap it.
+    if ps -C hostapd -o stat=,args= 2>/dev/null | grep -v '^Z' \
+            | grep -vF -- "$HOSTAPD_CONF" | grep -q .; then
+        log "refusing to start: another hostapd already holds the radio's only AP slot"
+        return 1
+    fi
+
     # If the hotspot is already up, this is a no-op re-assert: just refresh the
     # daemons on the existing vif. Never a down()+up() churn cycle.
     stop_services
@@ -225,8 +236,10 @@ EOF
 
     # Detach the daemon's stdio: -B double-forks, but if it inherits the caller's
     # pipe (e.g. an ssh session) that pipe never closes and the caller hangs.
-    if ! hostapd -B -P "$HOSTAPD_PID" "$HOSTAPD_CONF" >/dev/null 2>&1 </dev/null; then
-        log "hostapd failed to start on $AP_IF (channel $ch)"
+    # A file is not a pipe, so this still never holds the caller open.
+    if ! hostapd -B -P "$HOSTAPD_PID" "$HOSTAPD_CONF" >"$HOSTAPD_LOG" 2>&1 </dev/null; then
+        why="$(grep -m1 -iE 'fail|could not|unable|invalid' "$HOSTAPD_LOG" 2>/dev/null)"
+        log "hostapd failed to start on $AP_IF (channel $ch)${why:+: $why}"
         cleanup
         disarm_backstop
         return 1

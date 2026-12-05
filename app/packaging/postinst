@@ -38,28 +38,9 @@ case "$1" in
         done
     fi
 
-    # Populate the sharehotspot config with the engine's AP credentials if they
-    # are not already set, so the sharing AP uses the same SSID/PSK as the
-    # onboarding QR. Skip silently if the engine is not running or the config
-    # already has real values -- this is best-effort first-install sugar.
-    SHCONF=/etc/p4wnp1_panel/sharehotspot.conf
-    if [ -f "$SHCONF" ] && ! grep -q '^SSID=' "$SHCONF" 2>/dev/null; then
-        TOKEN=""
-        for f in /run/p4wnp1/local.token /var/lib/p4wnp1/local.token; do
-            [ -r "$f" ] && TOKEN="$(cat "$f")" && break
-        done
-        if [ -n "$TOKEN" ]; then
-            AP_JSON=$(curl -s --max-time 3 -X POST \
-                -H "Content-Type: application/json" \
-                -H "Authorization: Bearer $TOKEN" \
-                -d '{}' http://127.0.0.1:8000/api/v1/rpc/GetWifiState 2>/dev/null)
-            AP_SSID=$(echo "$AP_JSON" | sed -n 's/.*"SSID":"\([^"]*\)".*/\1/p' | head -1)
-            AP_PSK=$(echo "$AP_JSON" | sed -n 's/.*"PSK":"\([^"]*\)".*/\1/p' | head -1)
-            if [ -n "$AP_SSID" ] && [ -n "$AP_PSK" ] && [ "${#AP_PSK}" -ge 8 ]; then
-                printf '\nSSID=%s\nPSK=%s\n' "$AP_SSID" "$AP_PSK" >> "$SHCONF"
-            fi
-        fi
-    fi
+    # Pick up the drop-in that keeps NetworkManager off uap0 (the sharing AP).
+    # A reload, not a restart: a restart would drop the wlan0 uplink.
+    nmcli general reload conf >/dev/null 2>&1 || true
     ;;
 esac
 

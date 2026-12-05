@@ -121,6 +121,11 @@ if(APP_INSTALL_SYSTEMD_SERVICE)
         DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/${PROJECT_NAME}"
         RENAME "share-hotspot"
     )
+    # /usr/lib, not /etc: package-owned NM config, no conffile prompt on upgrade.
+    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/nm-uap0-unmanaged.conf"
+        DESTINATION "/usr/lib/NetworkManager/conf.d"
+        RENAME "90-${PROJECT_NAME}-uap0.conf"
+    )
     # User-session units live beside the system APPLaunch.service in
     # /usr/lib/systemd/user/ so they participate in the same session manager.
     install(FILES
