@@ -5,6 +5,7 @@
  */
 
 #include "token_source.h"
+#include "dev_env.h"
 
 #include <cstdlib>
 #include <string>
@@ -25,7 +26,7 @@ bool readable(const std::string& path) {
 } // namespace
 
 std::string default_token_path() {
-    if (const char* env = std::getenv("P4WNP1_TOKEN"); env && env[0] != '\0') {
+    if (const char* env = dev_getenv("P4WNP1_TOKEN"); env && env[0] != '\0') {
         // Env wins unconditionally. Tests and the demo wrapper rely on this;
         // whether the file behind it is readable is the operator's call, not
         // ours.

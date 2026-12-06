@@ -3,6 +3,7 @@
  */
 
 #include "screen_mirror.h"
+#include "dev_env.h"
 
 #include "keymap.h"
 #include "screenshot_service.h"
@@ -246,7 +247,7 @@ bool make_private_dir(const std::string& dir) {
 } // namespace
 
 std::string socket_path() {
-    if (const char* p = std::getenv("P4WNP1_MIRROR_SOCKET"); p && p[0]) {
+    if (const char* p = dev_getenv("P4WNP1_MIRROR_SOCKET"); p && p[0]) {
         return p;
     }
     std::string base;
@@ -271,7 +272,7 @@ bool start(InjectFn inject, SecretFn secret) {
         log_line("bad socket path %s", g_path);
         return false;
     }
-    if (!std::getenv("P4WNP1_MIRROR_SOCKET") && !make_private_dir(g_path.substr(0, slash))) {
+    if (!dev_getenv("P4WNP1_MIRROR_SOCKET") && !make_private_dir(g_path.substr(0, slash))) {
         log_line("cannot make a private directory for %s; remote panel off", g_path);
         return false;
     }
@@ -324,7 +325,13 @@ void pump() {
         keys.clear();  // queued just before the walkthrough appeared: drop
     }
     // Keys first, so a frame asked for right after a key shows its effect.
+    // The secret check runs again before EVERY key, not once per batch: one
+    // key can open the walkthrough (closing the engine card does), and the
+    // rest of a burst would then have pressed through the password unseen.
     for (uint32_t k : keys) {
+        if (g_secret && g_secret()) {
+            break;
+        }
         if (g_inject) {
             g_inject(k);
         }

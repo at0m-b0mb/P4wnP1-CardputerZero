@@ -5,6 +5,7 @@
  */
 
 #include "reach.h"
+#include "dev_env.h"
 
 #include <arpa/inet.h>
 #include <ifaddrs.h>
@@ -79,7 +80,7 @@ std::string live_ipv4(const char* ifname) {
 
 std::string share_hotspot_status_cmd() {
     std::string helper = "/usr/lib/p4wnp1-aloa/share-hotspot";
-    if (const char* v = std::getenv("P4WNP1_SHARE_HOTSPOT")) {
+    if (const char* v = dev_getenv("P4WNP1_SHARE_HOTSPOT")) {
         bool plain = v[0] == '/';
         for (const char* c = v; plain && *c; ++c) {
             plain = (*c >= 'a' && *c <= 'z') || (*c >= 'A' && *c <= 'Z') ||

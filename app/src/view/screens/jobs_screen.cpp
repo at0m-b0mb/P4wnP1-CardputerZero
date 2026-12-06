@@ -5,6 +5,7 @@
  */
 
 #include "jobs_screen.h"
+#include "dev_env.h"
 
 #include "asset_manager.h"
 #include "bindings.h"
@@ -26,7 +27,7 @@ namespace screen {
 namespace {
 
 std::string api_base() {
-    if (const char* v = std::getenv("P4WNP1_API")) {
+    if (const char* v = dev_getenv("P4WNP1_API")) {
         return v;
     }
     return "http://127.0.0.1:8000";

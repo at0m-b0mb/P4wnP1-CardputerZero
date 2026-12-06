@@ -8,6 +8,8 @@
 #include "app.h"
 #include "network_custody_runtime.h"
 
+#include <csignal>
+#include <signal.h>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -79,6 +81,16 @@ int restore_networking() {
 } // namespace
 
 int main(int argc, char** argv) {
+    // A write to a pipe or socket whose reader has gone (sudo exiting early,
+    // a mirror client hanging up, curl's connection) must fail with EPIPE, not
+    // kill the panel. A handler that does nothing, not SIG_IGN: an ignored
+    // signal stays ignored in every child we exec, a caught one goes back to
+    // the default there, so `cmd | head` in a popen still behaves.
+    struct sigaction quiet {};
+    quiet.sa_handler = [](int) {};
+    sigemptyset(&quiet.sa_mask);
+    quiet.sa_flags = SA_RESTART;
+    sigaction(SIGPIPE, &quiet, nullptr);
     for (int i = 1; i < argc; ++i) {
         const std::string arg(argv[i]);
         if (arg == "--netcheck") {

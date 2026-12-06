@@ -7,8 +7,12 @@
 # It does three things, for every panel user on the box (so it works on any
 # CardputerZero image whatever the account is named -- no hardcoded "at0m"):
 #
-#   1. TOKEN SYNC. The engine's bearer token at /run/p4wnp1/local.token is
-#      root-only; the panel runs unprivileged and cannot read it. Mirror it to
+#   1. TOKEN SYNC. The engine's PANEL token at /run/p4wnp1/panel.token is
+#      root-only; the panel runs unprivileged and cannot read it. (Not
+#      local.token: that one can do everything the console can, including
+#      run bash as root, and a copy in a user's home made every program
+#      running as that user root without a password. The panel token reaches
+#      only the RPCs the panel makes; see the engine's auth/panelcred.go.) Mirror it to
 #      ~user/.config/p4wnp1_panel/token (0600, owned by the user). This is the
 #      durable fix for "No service" after a reboot -- the token the panel reads
 #      is refreshed every time the engine rotates the real one. The token's
@@ -50,7 +54,7 @@
 # Best-effort throughout: a missing file or a user without the config dir is not
 # an error, and nothing here ever fails the unit.
 
-TOKEN=/run/p4wnp1/local.token
+TOKEN=/run/p4wnp1/panel.token
 CREDS=/var/lib/p4wnp1/firstboot-creds
 PANEL_GROUP=sudo
 

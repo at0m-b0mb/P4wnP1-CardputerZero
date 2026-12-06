@@ -2,12 +2,12 @@
 Description=P4wnP1 panel: watch the engine token for rotations
 
 [Path]
-# Fires when the engine ROTATES its local API token (a rename over the existing
+# Fires when the engine ROTATES the panel API token (a rename over the existing
 # file). It does NOT fire when the token is created anew after an engine
 # restart; P4wnP1.service starts the handoff itself for that case (see the
 # P4wnP1.service.d drop-in). The handoff service does the token mirror and the
 # creds handoff.
-PathModified=/run/p4wnp1/local.token
+PathModified=/run/p4wnp1/panel.token
 # Also fire when first boot writes the credential handoff. At boot the token is
 # created before firstboot finishes writing the creds, so a token-only trigger
 # runs the handoff too early and misses the creds copy-down on the one boot that

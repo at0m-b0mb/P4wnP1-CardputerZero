@@ -30,6 +30,13 @@
 #   P4 reboot <version>          installed; it starts after a restart
 #   P4 fail <code> <text>        stopped; code is one word the panel explains
 set -u
+# Root, started from a user's session: nothing of that session is trusted.
+# No globbing of anything we expand, a known locale (the failure reasons below
+# are matched in English), a known directory, a known PATH.
+set -f
+export LC_ALL=C LANG=C
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+cd / || exit 1
 
 DIR=/usr/share/p4wnp1_panel/engine
 DEB="$DIR/p4wnp1-aloa.deb"
@@ -58,9 +65,18 @@ version="$(field version)"
 
 # Which of its dependencies are not here yet. db:Status-Status is "installed"
 # for a package that is fully set up and nothing else counts.
+# The names come from our own manifest, checked above; they are still held to
+# Debian's package-name rule, so nothing in that file reaches apt as an option.
 missing=""
 for p in $(field depends); do
-    s="$(dpkg-query -W -f='${db:Status-Status}' "$p" 2>/dev/null || true)"
+    case "$p" in
+        [a-z0-9]*) ;;
+        *) fail corrupt "the engine manifest is not valid" ;;
+    esac
+    case "$p" in
+        *[!a-z0-9+.-]*) fail corrupt "the engine manifest is not valid" ;;
+    esac
+    s="$(dpkg-query -W -f='${db:Status-Status}' -- "$p" 2>/dev/null || true)"
     [ "$s" = installed ] || missing="$missing $p"
 done
 say missing$missing
@@ -99,12 +115,23 @@ fi
 # A run stopped part-way (power, a pulled cable) leaves dpkg asking for
 # `dpkg --configure -a`, and apt refuses everything until it is done. Finish
 # it first, so Try again works.
-if [ -n "$(dpkg --audit 2>/dev/null)" ]; then
-    dpkg --configure -a >>"$RUN" 2>&1 || true
+#
+# Only ever our own package. `dpkg --configure -a` would also run the
+# maintainer scripts of whatever else was left half-done, and finishing some
+# other package's interrupted install is not what the owner said yes to.
+audit="$(dpkg --audit 2>/dev/null || true)"
+if [ -n "$audit" ]; then
+    others="$(printf '%s\n' "$audit" | awk '/^ [a-z0-9]/ { sub(/:.*/, "", $1); if ($1 != "p4wnp1-aloa") print $1 }')"
+    if [ -n "$others" ]; then
+        echo "dpkg --audit names other packages:" >>"$RUN"
+        printf '%s\n' "$audit" >>"$RUN"
+        fail dpkgbroken "another package is half-installed"
+    fi
+    DEBIAN_FRONTEND=noninteractive dpkg --configure p4wnp1-aloa >>"$RUN" 2>&1 || true
 fi
 
 say step install
-{ DEBIAN_FRONTEND=noninteractive apt-get $APT_OPTS install -y --no-install-recommends \
+{ DEBIAN_FRONTEND=noninteractive apt-get $APT_OPTS install -y --no-install-recommends --no-remove \
       "$DEB" 3>&1 >>"$RUN" 2>&1
   echo $? >"$TMP/rc"; } | relay
 if [ "$(cat "$TMP/rc")" != 0 ]; then

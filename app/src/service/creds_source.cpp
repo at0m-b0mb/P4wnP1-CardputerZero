@@ -5,6 +5,7 @@
  */
 
 #include "creds_source.h"
+#include "dev_env.h"
 
 #include <sys/stat.h>
 
@@ -43,14 +44,14 @@ std::string trim(std::string value) {
 } // namespace
 
 std::string default_firstrun_creds_path() {
-    if (const char* env = std::getenv("P4WNP1_FIRSTRUN_CREDS"); env && env[0] != '\0') {
+    if (const char* env = dev_getenv("P4WNP1_FIRSTRUN_CREDS"); env && env[0] != '\0') {
         return env;
     }
     return config_dir() + "/firstrun-creds";
 }
 
 std::string default_firstrun_ack_path() {
-    if (const char* env = std::getenv("P4WNP1_FIRSTRUN_ACK"); env && env[0] != '\0') {
+    if (const char* env = dev_getenv("P4WNP1_FIRSTRUN_ACK"); env && env[0] != '\0') {
         return env;
     }
     return config_dir() + "/firstrun-ack";

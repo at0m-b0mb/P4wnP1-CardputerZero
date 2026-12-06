@@ -6,7 +6,7 @@
 
 cmake_minimum_required(VERSION 3.31)
 
-project(p4wnp1_panel VERSION 0.9.1 LANGUAGES C CXX)
+project(p4wnp1_panel VERSION 0.9.2 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -27,6 +27,14 @@ set(APP_DRM_DEVICE "/dev/dri/card0" CACHE STRING "Linux DRM device path used whe
 set(APP_DRM_CONNECTOR_ID "-1" CACHE STRING "DRM connector id used when APP_USE_DRM=ON; -1 auto-selects")
 set(APP_USE_DRM OFF CACHE BOOL "Enable LVGL Linux DRM/KMS backend for embedded Linux builds")
 set(CM0_ALLOW_FETCH_DEPS ON CACHE BOOL "Allow downloading missing CM0 BSP/dependencies during cross builds")
+# Test and simulator environment overrides (see src/service/dev_env.h):
+# compiled in for the desktop simulator, compiled OUT of the device build.
+if(USE_DESKTOP)
+    add_compile_definitions(P4WNP1_DEV_OVERRIDES=1)
+else()
+    add_compile_definitions(P4WNP1_DEV_OVERRIDES=0)
+endif()
+
 # Export compile commands
 # Used for IDE IntelliSense
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL "Export compile_commands.json" FORCE)
@@ -425,6 +433,11 @@ target_include_directories(${PROJECT_NAME}_platform
     PUBLIC
         ${LVGL_INCLUDE_DIR}
         "${CMAKE_CURRENT_SOURCE_DIR}/src/platform"
+)
+# dev_env.h only (header-only): which environment overrides a build honours.
+target_include_directories(${PROJECT_NAME}_platform
+    PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/service"
 )
 
 target_compile_definitions(${PROJECT_NAME}_platform

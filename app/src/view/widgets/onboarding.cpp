@@ -5,6 +5,7 @@
  */
 
 #include "onboarding.h"
+#include "dev_env.h"
 
 #include "asset_manager.h"
 #include "base_viewmodel.h"
@@ -16,6 +17,7 @@
 #include "ui_const.h"
 #include "usbsw_frames.h"
 
+#include <algorithm>
 #include <sys/stat.h>
 
 #include <cstdio>
@@ -60,7 +62,7 @@ static_assert(sizeof(kPages) / sizeof(kPages[0]) == model::kAppPageCount,
               "the walkthrough's page map must list every page");
 
 std::string api_base() {
-    if (const char* v = std::getenv("P4WNP1_API")) {
+    if (const char* v = dev_getenv("P4WNP1_API")) {
         return v;
     }
     return "http://127.0.0.1:8000";
@@ -107,8 +109,23 @@ void add_note(lv_obj_t* parent, const char* text, const lv_font_t* font, lv_colo
 // later; no marker at all means the engine is not installed.
 enum class CredsWait { Arriving, AlreadyHandled, NoEngine };
 
+// Overwrite before letting go, so the freed heap does not keep the password.
+void scrub(std::string& s) {
+    std::fill(s.begin(), s.end(), '\0');
+    s.clear();
+}
+void scrub(service::FirstRunCreds& c) {
+    scrub(c.web_user);
+    scrub(c.web_pass);
+    scrub(c.wifi_ssid);
+    scrub(c.wifi_psk);
+    scrub(c.ssh_user);
+    scrub(c.ssh_pass);
+    c.present = false;
+}
+
 CredsWait creds_wait() {
-    const char* root = std::getenv("P4WNP1_STATE_DIR");
+    const char* root = dev_getenv("P4WNP1_STATE_DIR");
     const std::string dir = root && root[0] ? root : "/var/lib/p4wnp1";
     struct stat st {};
     if (stat(dir.c_str(), &st) != 0) {
@@ -259,6 +276,7 @@ void Onboarding::show() {
     hotspot_card_ = false;
     // Acknowledged already (seen, and waiting for the root helper to shred
     // the copy): not shown a second time.
+    scrub(creds_);
     creds_ = service::firstrun_acknowledged() ? service::FirstRunCreds{}
                                               : service::read_firstrun_creds();
     render_step();
@@ -279,7 +297,7 @@ void Onboarding::show_hotspot_card() {
     hotspot_card_ = true;
     // Nothing of the first-run handoff: this card is safe to show any number
     // of times, and the remote mirror may show it (holds_secret() is false).
-    creds_ = {};
+    scrub(creds_);
     password_shown_ = false;
     stop_creds_timer();
     render_step();
@@ -289,6 +307,12 @@ void Onboarding::show_hotspot_card() {
 
 void Onboarding::hide() {
     stop_creds_timer();
+    // The labels and the QR code hold the password too: drop them with the
+    // copy. show() renders again from a fresh read.
+    scrub(creds_);
+    if (body_ && lv_obj_is_valid(body_)) {
+        lv_obj_clean(body_);
+    }
     if (core_obj_ && lv_obj_is_valid(core_obj_)) {
         lv_obj_add_flag(core_obj_, LV_OBJ_FLAG_HIDDEN);
     }

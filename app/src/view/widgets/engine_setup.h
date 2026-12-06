@@ -56,6 +56,9 @@ public:
     void show(const service::engine::Bundle& bundle, service::engine::Need need);
     bool visible() const;
     bool busy() const { return page_ == Page::Working; }
+    // The password card is up: no remote keys, no remote frames, no
+    // screenshots (dots still give the length away, and a remote could type).
+    bool takes_password() const { return visible() && page_ == Page::Password; }
     bool handle_key(uint32_t key);
 
 private:

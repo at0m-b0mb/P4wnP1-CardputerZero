@@ -128,7 +128,20 @@ BACKSTOP_SECS="${BACKSTOP_SECS:-0}"
 # CONF is root-owned operator config (sourced, so root-writable only); the
 # panel never writes it. Its path is fixed, shellcheck just cannot follow it.
 # shellcheck source=/dev/null
-[ -r "$CONF" ] && . "$CONF" 2>/dev/null || true
+# Sourced as root, so only if it is still root's alone: owned by root and
+# writable by nobody else. Anything looser is ignored, not trusted.
+conf_is_roots() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    case "$(stat -c '%u %A' -- "$1" 2>/dev/null)" in
+        "0 -"????-??-?) ;;    # owner root; group and other not writable
+        *) return 1 ;;
+    esac
+}
+if conf_is_roots "$CONF"; then
+    . "$CONF" 2>/dev/null || true
+elif [ -e "$CONF" ]; then
+    logger -t p4wnp1-sharehotspot "ignoring $CONF: not root-owned or writable by others" 2>/dev/null || true
+fi
 
 log() { logger -t p4wnp1-sharehotspot "$*" 2>/dev/null; echo "$*"; }
 
@@ -221,12 +234,14 @@ stop_services() {
     # Stop the hotspot daemons WITHOUT touching the vif (no churn).
     [ -f "$HOSTAPD_PID" ] && kill "$(cat "$HOSTAPD_PID" 2>/dev/null)" 2>/dev/null
     [ -f "$DNSMASQ_PID" ] && kill "$(cat "$DNSMASQ_PID" 2>/dev/null)" 2>/dev/null
-    pkill -f "hostapd .*${HOSTAPD_CONF}" 2>/dev/null
+    # -U 0: only root's. A user process can call itself anything, and must
+    # not be able to make root kill it as ours (or look like ours, below).
+    pkill -U 0 -f "hostapd .*${HOSTAPD_CONF}" 2>/dev/null
     pkill -f "dnsmasq .*${AP_IF}" 2>/dev/null
 }
 
 hotspot_running() {
-    pgrep -f "hostapd .*${HOSTAPD_CONF}" >/dev/null 2>&1 && ip link show "$AP_IF" >/dev/null 2>&1
+    pgrep -U 0 -f "hostapd .*${HOSTAPD_CONF}" >/dev/null 2>&1 && ip link show "$AP_IF" >/dev/null 2>&1
 }
 
 sharing_wanted() {
@@ -359,7 +374,10 @@ up() {
     # already holds it -- e.g. the engine's own AP on wlan0 -- ours is refused,
     # and the failed bring-up knocks the uplink off the network on the way out.
     # A zombie (stat Z) holds nothing, and its parent may never reap it.
-    if ps -C hostapd -o stat=,args= 2>/dev/null | grep -v '^Z' \
+    # Root's hostapd only: a user's process named hostapd holds no radio,
+    # and must not be able to keep the hotspot from starting.
+    if ps -C hostapd -o ruid=,stat=,args= 2>/dev/null \
+            | awk '$1 == 0 && $2 !~ /^Z/' \
             | grep -vF -- "$HOSTAPD_CONF" | grep -q .; then
         log "refusing to start: another hostapd already holds the radio's only AP slot"
         return 1

@@ -12,7 +12,7 @@ Type=oneshot
 # created anew -- observed on the device: after an engine restart the panel kept
 # a revoked token and showed "No service". On a start the token appears a few
 # seconds after the engine does, so wait for it (bounded) before mirroring.
-ExecStartPre=/bin/sh -c 'i=0; while [ ! -s /run/p4wnp1/local.token ] && [ "$i" -lt 30 ]; do sleep 1; i=$((i+1)); done'
+ExecStartPre=/bin/sh -c 'i=0; while [ ! -s /run/p4wnp1/panel.token ] && [ "$i" -lt 30 ]; do sleep 1; i=$((i+1)); done'
 TimeoutStartSec=60
 # Mirrors the root-only engine token to each panel user, copies the one-time
 # first-run creds down, and shreds them once the panel acknowledges. See the

@@ -5,6 +5,7 @@
  */
 
 #include "app.h"
+#include "dev_env.h"
 
 #include "network_custody_runtime.h"
 
@@ -209,7 +210,8 @@ public:
     }
 
     bool showing_secret() const {
-        return onboarding_ && onboarding_->holds_secret();
+        return (onboarding_ && onboarding_->holds_secret()) ||
+               (engine_setup_ && engine_setup_->takes_password());
     }
 
     ~ShortcutController() {
@@ -887,7 +889,7 @@ int Application::run() {
         // P4WNP1_PAGE=status|cable|payloads|loadouts|jobs|system: open
         // straight to a page. Used with P4WNP1_SHOT to capture each screen
         // without driving the keypad.
-        if (const char* page = std::getenv("P4WNP1_PAGE")) {
+        if (const char* page = dev_getenv("P4WNP1_PAGE")) {
             const std::string want(page);
             if (want == "cable") {
                 view_model.show_cable_page();
@@ -918,7 +920,7 @@ int Application::run() {
 
         // P4WNP1_ACTION picks WHICH question an armed confirm band is asking,
         // since several actions share one band. Screenshot tooling only.
-        if (const char* action = std::getenv("P4WNP1_ACTION")) {
+        if (const char* action = dev_getenv("P4WNP1_ACTION")) {
             const std::string want(action);
             if (want == "deploy") {
                 screen::set_pending_loadout_action(screen::LoadoutAction::Deploy);
@@ -940,7 +942,7 @@ int Application::run() {
         // P4WNP1_DEPLOY_STATE: open on a given Cable state. Screenshot
         // tooling, alongside P4WNP1_PAGE -- every state the operator can see
         // should be capturable without reproducing it by hand.
-        if (const char* state = std::getenv("P4WNP1_DEPLOY_STATE")) {
+        if (const char* state = dev_getenv("P4WNP1_DEPLOY_STATE")) {
             view_model.set_deploy_state(std::atoi(state));
         }
     } else {
@@ -1078,7 +1080,7 @@ int Application::run() {
     // handler once the first screen has settled, then carry on to the shot.
     // This is the only way the key wiring gets exercised off-device.
     std::vector<uint32_t> replay_keys;
-    if (const char* keys = std::getenv("P4WNP1_KEYS")) {
+    if (const char* keys = dev_getenv("P4WNP1_KEYS")) {
         const std::string spec(keys);
         std::size_t at = 0;
         while (at <= spec.size()) {
@@ -1143,7 +1145,7 @@ int Application::run() {
     // the store screenshots in app-builder.json get made, and how a screen can
     // be reviewed by someone who does not have the device in front of them.
     int shot_after_ms = 0;
-    if (const char* shot = std::getenv("P4WNP1_SHOT")) {
+    if (const char* shot = dev_getenv("P4WNP1_SHOT")) {
         shot_after_ms = std::atoi(shot);
         if (shot_after_ms <= 0) {
             shot_after_ms = 700;

@@ -36,11 +36,14 @@ case "$1" in
                 # was gone (and after the panel's own Uninstall, which
                 # promises the app closes). pkill as the user reaches only
                 # their own processes; -x matches the program name exactly.
-                runuser -u "$user" -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+                # Waits for the stop (the panel should be gone before its
+                # files are), but never longer than 15 s: a user manager that
+                # never answers must not hang the removal.
+                timeout -k 3 15 runuser -u "$user" -- env XDG_RUNTIME_DIR="/run/user/$uid" \
                     sh -c 'systemctl --user stop p4wnp1_panel-gate.timer
                            systemctl --user stop p4wnp1_panel.service
                            pkill -TERM -x p4wnp1_panel' \
-                    >/dev/null 2>&1 || true
+                    </dev/null >/dev/null 2>&1 || true
             done
         fi
         if [ -x /usr/bin/p4wnp1_panel ]; then

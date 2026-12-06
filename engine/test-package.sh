@@ -147,18 +147,19 @@ as() { u="$1"; shift; runuser -u "$u" -- sh -c "$*"; }
 # Homes are written ~user, not spelled out: scan-privacy.sh treats any literal
 # home path as personal, and these accounts exist only in this container.
 P=.config/p4wnp1_panel
-mkdir -p /run/p4wnp1 && ( umask 077; echo tok-1 > /run/p4wnp1/local.token )
+mkdir -p /run/p4wnp1 && ( umask 077; echo tok-1 > /run/p4wnp1/panel.token; echo full-power > /run/p4wnp1/local.token )
 ( umask 077; printf 'web_user=admin\nweb_pass=Sekrit1\nerase=/root/erase-me\n' > /var/lib/p4wnp1/firstboot-creds )
 echo plaintext > /root/erase-me
 timeout 60 "$HO"
 check "token reaches the sudo user"        'grep -qx tok-1 ~owner/$P/token'
+no    "...the PANEL token, never local.token" 'grep -q full-power ~owner/$P/token'
 check "...0600, owned by them"             '[ "$(stat -c %a:%U ~owner/$P/token)" = 600:owner ]'
 check "config dir is theirs, 0700"         '[ "$(stat -c %a:%U ~owner/$P)" = 700:owner ]'
 check "first-run creds copied down, 0600"  'grep -q web_pass=Sekrit1 ~owner/$P/firstrun-creds && [ "$(stat -c %a:%U ~owner/$P/firstrun-creds)" = 600:owner ]'
 no    "...without root's erase= list"      'grep -q erase= ~owner/$P/firstrun-creds'
 no    "a non-sudo account gets no token"   '[ -e ~guest/$P/token ]'
 no    "...and no first-run password"       '[ -e ~guest/$P/firstrun-creds ]'
-echo tok-2 > /run/p4wnp1/local.token
+echo tok-2 > /run/p4wnp1/panel.token
 timeout 60 "$HO"
 check "a rotated token is mirrored"        'grep -qx tok-2 ~owner/$P/token'
 # A non-sudo account cannot acknowledge (erase) the owner's password.

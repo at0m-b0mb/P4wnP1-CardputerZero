@@ -77,6 +77,9 @@ int main() {
     expect(explain_failure("apt", "the install stopped").advice == "The install stopped.",
            "a helper's own text becomes a sentence");
     expect(!explain_failure("weird", "").advice.empty(), "an unknown code still says something");
+    expect(explain_failure("dpkgbroken", "").headline == "Another package is half-installed",
+           "dpkgbroken is explained, not the generic text");
+    expect(explain_failure("dpkgbroken", "").advice.size() <= 56, "dpkgbroken advice fits the card");
 
     // Faked dependency status (the simulator's path).
     setenv("P4WNP1_ENGINE_MISSING", "hostapd,iw", 1);

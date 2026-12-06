@@ -8,6 +8,8 @@
 
 #include "lvgl.h"
 
+#include <fcntl.h>
+#include <unistd.h>
 #include <png.h>
 
 #include <chrono>
@@ -57,7 +59,10 @@ std::filesystem::path screenshot_directory() {
         return std::filesystem::path(user->pw_dir) / "Pictures" / "Screenshots";
     }
 #endif
-    return std::filesystem::path("/tmp") / "Screenshots";
+    // No home, no screenshot. The fallback was /tmp/Screenshots, a folder any
+    // local user can create first (or symlink), for frames that can show a
+    // Wi-Fi password and its QR code.
+    return {};
 }
 
 std::string timestamp_filename() {
@@ -96,7 +101,17 @@ bool write_png(const std::filesystem::path& path,
         return false;
     }
 
+    // 0600 from creation, never over an existing file and never through a
+    // symlink: a frame can carry the hotspot password or the join QR.
+#if !defined(_WIN32)
+    const int fd = ::open(path.string().c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+    FILE* file = fd >= 0 ? ::fdopen(fd, "wb") : nullptr;
+    if (!file && fd >= 0) {
+        ::close(fd);
+    }
+#else
     FILE* file = std::fopen(path.string().c_str(), "wb");
+#endif
     if (!file) {
         error = "Unable to open PNG file";
         return false;
@@ -204,8 +219,18 @@ CaptureResult capture_active_screen() {
     }
 
     const auto directory = screenshot_directory();
+    if (directory.empty()) {
+        result.error = "No home folder to save screenshots in";
+        return result;
+    }
     std::error_code filesystem_error;
+    const bool existed = std::filesystem::exists(directory, filesystem_error);
     std::filesystem::create_directories(directory, filesystem_error);
+    if (!existed && !filesystem_error) {
+        // Ours: private. An existing folder is the owner's to set.
+        std::filesystem::permissions(directory, std::filesystem::perms::owner_all,
+                                     std::filesystem::perm_options::replace, filesystem_error);
+    }
     if (filesystem_error) {
         result.error = "Unable to create screenshot directory: " + filesystem_error.message();
         return result;

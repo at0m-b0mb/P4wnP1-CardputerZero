@@ -55,11 +55,14 @@ case "$1" in
                 [ "$uid" -ge 1000 ] 2>/dev/null || continue
                 user="$(getent passwd "$uid" | cut -d: -f1)"
                 [ -n "$user" ] || continue
-                runuser -u "$user" -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+                # Bounded: a user manager that never answers (stuck session,
+                # half-logged-out user) must not hang dpkg, and with it the
+                # store's install, forever. The jobs are queued, not waited on.
+                timeout -k 3 15 runuser -u "$user" -- env XDG_RUNTIME_DIR="/run/user/$uid" \
                     sh -c 'systemctl --user daemon-reload
-                           systemctl --user start p4wnp1_panel-gate.timer
-                           systemctl --user try-restart p4wnp1_panel.service' \
-                    >/dev/null 2>&1 || true
+                           systemctl --user --no-block start p4wnp1_panel-gate.timer
+                           systemctl --user --no-block try-restart p4wnp1_panel.service' \
+                    </dev/null >/dev/null 2>&1 || true
             done
         fi
     fi

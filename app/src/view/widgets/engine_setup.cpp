@@ -140,7 +140,12 @@ void make_result_mark(lv_obj_t* parent, bool ok, lv_color_t colour, lv_color_t i
 
 EngineSetup::EngineSetup(lv_obj_t* parent, viewmodel::BaseViewModel& view_model,
                          app::AssetManager& assets)
-    : BaseWidgets(parent), view_model_(view_model), assets_(assets) {}
+    : BaseWidgets(parent), view_model_(view_model), assets_(assets) {
+    // Once, to the 128-character limit, so typing never reallocates and
+    // leaves a freed copy of the first characters on the heap (wipe keeps
+    // the capacity).
+    password_.reserve(129);
+}
 
 EngineSetup::~EngineSetup() {
     if (poll_timer_) {

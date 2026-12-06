@@ -5,6 +5,7 @@
  */
 
 #include "rpc_client.h"
+#include "json_safe.h"
 
 #include "script_names.h"
 
@@ -20,9 +21,17 @@
 namespace service {
 namespace {
 
+// The largest answer the engine gives is a few KB; a megabyte is generous.
+// Without a cap, whatever listens on :8000 while the engine restarts could
+// stream until the board ran out of memory. Returning short aborts the call.
+constexpr std::size_t kMaxResponseBytes = 1024 * 1024;
+
 std::size_t collect(void* data, std::size_t size, std::size_t count, void* user) {
     auto* out = static_cast<std::string*>(user);
     const std::size_t total = size * count;
+    if (out->size() + total > kMaxResponseBytes) {
+        return 0;
+    }
     out->append(static_cast<char*>(data), total);
     return total;
 }
@@ -136,6 +145,14 @@ RpcResult RpcClient::call(const std::string& method, const std::string& json_bod
     // The service is on this device. Following a redirect off it would mean
     // sending the bearer token somewhere we did not intend.
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+    // Never through a proxy: http_proxy/ALL_PROXY in the session would
+    // otherwise carry the bearer token off the device. And plain HTTP only.
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_PROXY, "");
+    curl_easy_setopt(curl, CURLOPT_NOPROXY, "*");
+#if LIBCURL_VERSION_NUM >= 0x075500
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http");
+#endif
 
     const CURLcode code = curl_easy_perform(curl);
     if (code == CURLE_OK) {
@@ -209,7 +226,7 @@ DeployOutcome RpcClient::deploy_gadget(const std::vector<std::string>& enabled_k
             // The service explains refusals in words, including the endpoint
             // overflow. Show its words rather than inventing our own.
             const nlohmann::json err = nlohmann::json::parse(deployed.body, nullptr, false);
-            outcome.error = (!err.is_discarded() && err.is_object() && err.contains("error"))
+            outcome.error = (!err.is_discarded() && err.is_object() && err.contains("error") && err["error"].is_string())
                                 ? err["error"].get<std::string>()
                                 : "the service refused the deploy";
         }
@@ -272,7 +289,7 @@ RunOutcome RpcClient::run_payload(const std::string& bare_name) {
         }
         else {
             const nlohmann::json err = nlohmann::json::parse(r.body, nullptr, false);
-            outcome.error = (!err.is_discarded() && err.is_object() && err.contains("error"))
+            outcome.error = (!err.is_discarded() && err.is_object() && err.contains("error") && err["error"].is_string())
                                 ? err["error"].get<std::string>()
                                 : "the service refused to run it";
         }
@@ -281,7 +298,7 @@ RunOutcome RpcClient::run_payload(const std::string& bare_name) {
 
     const nlohmann::json doc = nlohmann::json::parse(r.body, nullptr, false);
     if (!doc.is_discarded() && doc.is_object()) {
-        outcome.job_id = doc.value("id", 0);
+        outcome.job_id = jv(doc, "id", 0);
     }
     outcome.ok = true;
     return outcome;
@@ -541,8 +558,8 @@ RpcClient::BluetoothInfo RpcClient::fetch_bluetooth_info() {
         return info;
     }
 
-    info.available = doc.value("is_available", false);
-    info.name = doc.value("name", std::string{});
+    info.available = jv(doc, "is_available", false);
+    info.name = jv(doc, "name", std::string{});
 
     // `address` is proto bytes, which the engine's JSON bridge (protojson)
     // sends as base64: "uCfr/xI0" rather than B8:27:EB:FF:12:34. Shown raw it
@@ -554,12 +571,12 @@ RpcClient::BluetoothInfo RpcClient::fetch_bluetooth_info() {
     }
 
     if (auto cs = doc.find("current_settings"); cs != doc.end() && cs->is_object()) {
-        info.powered      = cs->value("powered", false);
-        info.discoverable = cs->value("discoverable", false);
-        info.low_energy   = cs->value("low_energy", false);
+        info.powered      = jv(*cs, "powered", false);
+        info.discoverable = jv(*cs, "discoverable", false);
+        info.low_energy   = jv(*cs, "low_energy", false);
     }
 
-    info.nap = doc.value("service_network_server_nap", false);
+    info.nap = jv(doc, "service_network_server_nap", false);
 
     info.ok = true;
     return info;

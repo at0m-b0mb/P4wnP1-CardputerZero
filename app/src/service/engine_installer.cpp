@@ -5,6 +5,7 @@
  */
 
 #include "engine_installer.h"
+#include "dev_env.h"
 
 #include <fcntl.h>
 #include <sys/wait.h>
@@ -22,6 +23,10 @@ namespace {
 
 constexpr const char* kBundleDir = "/usr/share/p4wnp1_panel/engine";
 constexpr const char* kHelper = "/usr/lib/p4wnp1_panel/install-engine";
+// By full path, never through PATH: a sudo found earlier on a PATH the
+// session can change would receive the password.
+constexpr const char* kSudo = "/usr/bin/sudo";
+constexpr const char* kDpkgQuery = "/usr/bin/dpkg-query";
 
 std::string trim(std::string s) {
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
@@ -44,6 +49,11 @@ std::string run_capture(const std::vector<std::string>& argv, int* code) {
     *code = -1;
     int fds[2];
     if (argv.empty() || pipe(fds) != 0) return {};
+    // Built before fork: the panel is multi-threaded, and the child of a
+    // threaded process should do as little as possible before exec.
+    std::vector<char*> args;
+    for (const auto& a : argv) args.push_back(const_cast<char*>(a.c_str()));
+    args.push_back(nullptr);
     const pid_t pid = fork();
     if (pid < 0) {
         ::close(fds[0]);
@@ -59,9 +69,9 @@ std::string run_capture(const std::vector<std::string>& argv, int* code) {
         }
         ::close(fds[0]);
         ::close(fds[1]);
-        std::vector<char*> args;
-        for (const auto& a : argv) args.push_back(const_cast<char*>(a.c_str()));
-        args.push_back(nullptr);
+#ifdef __linux__
+        close_range(3, ~0U, 0);
+#endif
         execvp(args[0], args.data());
         _exit(127);
     }
@@ -157,7 +167,7 @@ Bundle parse_manifest(const std::string& text) {
 }
 
 Bundle read_bundle() {
-    const char* env = std::getenv("P4WNP1_ENGINE_DIR");
+    const char* env = dev_getenv("P4WNP1_ENGINE_DIR");
     const std::string dir = env && env[0] ? env : kBundleDir;
     std::ifstream f(dir + "/engine.manifest");
     if (!f) return {};
@@ -170,10 +180,10 @@ Bundle read_bundle() {
 }
 
 std::string installed_version() {
-    if (const char* fake = std::getenv("P4WNP1_ENGINE_INSTALLED")) return fake;
+    if (const char* fake = dev_getenv("P4WNP1_ENGINE_INSTALLED")) return fake;
     int code = 0;
     const std::string out = run_capture(
-        {"dpkg-query", "-W", "-f=${db:Status-Abbrev}|${Version}", "p4wnp1-aloa"}, &code);
+        {kDpkgQuery, "-W", "-f=${db:Status-Abbrev}|${Version}", "p4wnp1-aloa"}, &code);
     if (code != 0) return {};
     const auto bar = out.find('|');
     if (bar == std::string::npos) return {};
@@ -201,14 +211,14 @@ Need need(const Bundle& bundle, const std::string& installed) {
 
 std::vector<std::pair<std::string, bool>> dependency_status(const std::vector<std::string>& names) {
     std::vector<std::pair<std::string, bool>> out;
-    if (const char* fake = std::getenv("P4WNP1_ENGINE_MISSING")) {
+    if (const char* fake = dev_getenv("P4WNP1_ENGINE_MISSING")) {
         const std::string missing = std::string(",") + fake + ",";
         for (const auto& n : names) {
             out.emplace_back(n, missing.find("," + n + ",") == std::string::npos);
         }
         return out;
     }
-    std::vector<std::string> argv{"dpkg-query", "-W", "-f=${Package} ${db:Status-Status}\\n"};
+    std::vector<std::string> argv{kDpkgQuery, "-W", "-f=${Package} ${db:Status-Status}\\n"};
     argv.insert(argv.end(), names.begin(), names.end());
     int code = 0;
     const std::string text = run_capture(argv, &code);  // exit 1 when any is unknown: fine
@@ -231,9 +241,9 @@ std::vector<std::pair<std::string, bool>> dependency_status(const std::vector<st
 }
 
 bool sudo_without_password() {
-    if (const char* fake = std::getenv("P4WNP1_ENGINE_SUDO_NOPASS")) return fake[0] == '1';
+    if (const char* fake = dev_getenv("P4WNP1_ENGINE_SUDO_NOPASS")) return fake[0] == '1';
     int code = 0;
-    run_capture({"sudo", "-n", "-k", "true"}, &code);
+    run_capture({kSudo, "-n", "-k", "true"}, &code);
     return code == 0;
 }
 
@@ -244,10 +254,10 @@ std::string current_user() {
 }
 
 std::vector<std::string> install_command() {
-    if (const char* cmd = std::getenv("P4WNP1_ENGINE_INSTALL_CMD")) return split_ws(cmd);
+    if (const char* cmd = dev_getenv("P4WNP1_ENGINE_INSTALL_CMD")) return split_ws(cmd);
     // -k: always ask (never a cached ticket from another program), -S: the
     // password on stdin, -p "": no prompt text in the output we parse.
-    return {"sudo", "-S", "-k", "-p", "", "--", kHelper};
+    return {kSudo, "-S", "-k", "-p", "", "--", kHelper};
 }
 
 Event parse_line(const std::string& raw) {
@@ -307,6 +317,7 @@ Failure explain_failure(const std::string& code, const std::string& fallback) {
     if (code == "corrupt") return {"The engine file is damaged", "Reinstall P4wnP1 from the store."};
     if (code == "nobundle") return {"No engine in this copy", "Reinstall P4wnP1 from the store."};
     if (code == "nostart") return {"The engine did not start", "Restart the Cardputer. It starts by itself."};
+    if (code == "dpkgbroken") return {"Another package is half-installed", "Run sudo dpkg --configure -a, then try again."};
     if (code == "sudo") return {"This account cannot install", "Sign in with an account that can use sudo."};
     std::string advice = fallback.empty() ? "Try again. The log says what happened." : fallback;
     if (!advice.empty()) advice[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(advice[0])));

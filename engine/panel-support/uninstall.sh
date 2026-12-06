@@ -117,7 +117,7 @@ getent passwd | while IFS=: read -r user _ uid _ _ home _; do
         rm -rf -- "$1/.config/p4wnp1_panel"
         mask="$1/.config/systemd/user/p4wnp1_panel-gate.timer"
         if [ -L "$mask" ]; then rm -f -- "$mask"; fi
-    ' p4wnp1-uninstall "$home" </dev/null ||
+    ' p4wnp1-uninstall "$home" </dev/null >/dev/null 2>&1 ||
         echo "could not clear the panel state of $user (left as it was)"
 done
 # Runtime state: the engine's, and the hotspot helper's (share-hotspot.sh

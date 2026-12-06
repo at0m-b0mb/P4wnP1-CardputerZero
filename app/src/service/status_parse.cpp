@@ -5,6 +5,7 @@
  */
 
 #include "status_parse.h"
+#include "json_safe.h"
 
 #include <nlohmann/json.hpp>
 
@@ -72,9 +73,9 @@ bool parse_ethernet_interfaces(const std::string& text, StatusSnapshot& out) {
             continue;
         }
         Interface iface;
-        iface.name = entry.value("name", "");
-        iface.ip   = entry.value("ipAddress4", "");
-        iface.mode = entry.value("mode", "");
+        iface.name = jv(entry, "name", "");
+        iface.ip   = jv(entry, "ipAddress4", "");
+        iface.mode = jv(entry, "mode", "");
         if (!iface.name.empty()) {
             out.interfaces.push_back(std::move(iface));
         }
@@ -89,8 +90,8 @@ bool parse_wifi_state(const std::string& text, StatusSnapshot& out) {
         return false;
     }
 
-    const std::string mode = doc.value("mode", "");
-    const std::string ssid = doc.value("ssid", "");
+    const std::string mode = jv(doc, "mode", "");
+    const std::string ssid = jv(doc, "ssid", "");
 
     std::string combined = mode;
     if (!ssid.empty()) {
@@ -123,7 +124,7 @@ bool parse_trigger_actions(const std::string& text, StatusSnapshot& out) {
             continue;
         }
         ++out.reflexes;
-        if (entry.value("isActive", false)) {
+        if (jv(entry, "isActive", false)) {
             ++out.reflexes_armed;
         }
     }
