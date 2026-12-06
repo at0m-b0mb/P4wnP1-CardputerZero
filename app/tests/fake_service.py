@@ -37,14 +37,19 @@ REPLIES = {
         "use_CDC_ECM": False,
         "use_SERIAL": False,
         "use_UMS": False,
+        # What the engine stores: a BARE image name. It refuses paths.
+        "ums_settings": {"file": "old.bin", "cdrom": False},
     },
+    # Bare names, as the engine's listings give them.
+    "ListUmsImageFlashdrive": {"msgArray": ["old.bin", "test.bin"]},
+    "ListUmsImageCdrom": {"msgArray": ["boot.iso"]},
     "GetAllDeployedEthernetInterfaceSettings": {
         "list": [
             {"name": "usbeth", "ipAddress4": "172.16.0.1", "mode": "server"},
             {"name": "wlan0", "ipAddress4": "172.24.0.1", "mode": "ap"},
         ]
     },
-    "GetWiFiState": {"mode": "AP", "ssid": "P4wnP1"},  # a real device shows the operator's own SSID here
+    "GetWiFiState": {"mode": "AP_UP", "ssid": "P4wnP1"},  # the engine's WiFiStateMode name; a real device shows the operator's own SSID here
     "GetDeployedTriggerActionSet": {
         "TriggerActions": [{"isActive": True}, {"isActive": True}, {"isActive": False}]
     },
@@ -66,6 +71,19 @@ REPLIES = {
         "hello.js", "linux_enum.js", "mac_prompt.js", "win_recon.js", "exfil_wifi.js",
     ]},
     "HIDCancelAllScriptJobs": {},
+    # Saved setups, bare names as the engine lists them, so the Network and
+    # Bluetooth pages show a list rather than "Could not read the saved list".
+    "ListStoredWifiSettings": {"msgArray": ["home-sta", "startup", "hotspot-5ghz"]},
+    "ListStoredEthernetInterfaceSettings": {"msgArray": ["usb-dhcp", "bteth-nap"]},
+    "ListStoredBluetoothSettings": {"msgArray": ["startup", "nap-hidden"]},
+    # `address` is proto bytes, so protojson sends it base64-encoded, already
+    # in display order: B8:27:EB:FF:12:34.
+    "GetBluetoothControllerInformation": {
+        "address": "uCfr/xI0",
+        "is_available": True,
+        "name": "p4wnp1",
+        "current_settings": {"powered": True},
+    },
 }
 
 seen = []

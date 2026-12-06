@@ -51,7 +51,7 @@ int payload_count() {
 void run_selected_payload(viewmodel::BaseViewModel& view_model) {
     const int32_t cursor = view_model.gadget_cursor();
     if (cursor < 0 || cursor >= static_cast<int32_t>(g_payloads.size())) {
-        g_message = "nothing selected";
+        g_message = "Nothing selected.";
         view_model.set_deploy_state(4);
         return;
     }
@@ -167,7 +167,7 @@ void PayloadsScreen::render() {
 
         if (g_bash_script_count > 0) {
             char bash[40];
-            std::snprintf(bash, sizeof(bash), "%d bash scripts on device", g_bash_script_count);
+            std::snprintf(bash, sizeof(bash), "%d bash script%s on the device", g_bash_script_count, g_bash_script_count == 1 ? "" : "s");
             auto* b = lv_label_create(content_);
             lv_label_set_text(b, bash);
             lv_obj_set_style_text_font(b, face(f_note), 0);
@@ -260,7 +260,7 @@ void PayloadsScreen::render() {
             }
             else {
                 message = link == service::UsbLink::HostMode
-                              ? "USB is on HOST: nothing will receive it. Run anyway?"
+                              ? "USB-SW is on HUB: nothing will receive it. Run anyway?"
                               : "No computer connected. Run anyway?";
                 tone = p.warning;
             }

@@ -7,6 +7,7 @@
 #include "network_custody_runtime.h"
 
 #include <array>
+#include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -14,8 +15,16 @@
 #include <sys/stat.h>
 
 #if defined(__linux__)
+#include <csignal>
+#include <cstdint>
+#include <ctime>
+#include <fcntl.h>
+#include <poll.h>
+#include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
+
+extern char** environ;
 #endif
 
 namespace service::netcustody {
@@ -67,59 +76,147 @@ bool looks_like_permission(const CommandResult& r) {
 }
 
 #if defined(__linux__)
+// How long one systemctl may take before it is killed and reported as a
+// failure. This runs on the UI thread, and `systemctl stop` waits for the
+// unit's own stop timeout -- 90 s by default -- so without a limit a wedged
+// NetworkManager froze the panel for a minute and a half.
+constexpr int kCommandDeadlineMs = 10000;
+
+std::int64_t now_ms() {
+    timespec ts{};
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return static_cast<std::int64_t>(ts.tv_sec) * 1000 + ts.tv_nsec / 1000000;
+}
+
+// waitpid, retried on EINTR. Returns the pid, 0 (still running, WNOHANG) or -1.
+pid_t wait_child(pid_t pid, int* status, int flags) {
+    for (;;) {
+        const pid_t r = waitpid(pid, status, flags);
+        if (r < 0 && errno == EINTR) {
+            continue;
+        }
+        return r;
+    }
+}
+
 CommandResult run_real(const std::vector<std::string>& argv) {
     CommandResult out;
     if (argv.empty()) {
         return out;
     }
 
+    // Everything allocated BEFORE the child exists. The panel is
+    // multithreaded (the mirror's socket thread), and a fork()ed child of a
+    // threaded process may only call async-signal-safe functions: building a
+    // std::vector there could deadlock on a malloc lock another thread held
+    // at the moment of the fork. posix_spawnp does the fork-and-exec safely.
+    std::vector<char*> cargv;
+    cargv.reserve(argv.size() + 1);
+    for (const auto& a : argv) {
+        cargv.push_back(const_cast<char*>(a.c_str()));
+    }
+    cargv.push_back(nullptr);
+
     int fds[2];
-    if (pipe(fds) != 0) {
+    // Close-on-exec, so neither end leaks into the command; the dup2s below
+    // give it its own stdout and stderr.
+    if (pipe2(fds, O_CLOEXEC) != 0) {
         return out;
     }
 
-    const pid_t pid = fork();
-    if (pid < 0) {
-        close(fds[0]);
-        close(fds[1]);
-        return out;
-    }
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    // Both streams go down the pipe: a failure's reason is usually on stderr,
+    // and it is the reason we most want to show the operator.
+    posix_spawn_file_actions_adddup2(&actions, fds[1], STDOUT_FILENO);
+    posix_spawn_file_actions_adddup2(&actions, fds[1], STDERR_FILENO);
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34))
+    // And nothing else of ours: the framebuffer, the keyboard, curl's
+    // sockets and the mirror's listener are not systemctl's business.
+    posix_spawn_file_actions_addclosefrom_np(&actions, STDERR_FILENO + 1);
+#endif
 
-    if (pid == 0) {
-        // Child. Both streams go down the pipe: a failure's reason is usually
-        // on stderr, and it is the reason we most want to show the operator.
-        close(fds[0]);
-        dup2(fds[1], STDOUT_FILENO);
-        dup2(fds[1], STDERR_FILENO);
-        close(fds[1]);
-
-        std::vector<char*> cargv;
-        cargv.reserve(argv.size() + 1);
-        for (const auto& a : argv) {
-            cargv.push_back(const_cast<char*>(a.c_str()));
-        }
-        cargv.push_back(nullptr);
-        execvp(cargv[0], cargv.data());
-        _exit(127);  // execvp only returns on failure
-    }
-
+    pid_t pid = 0;
+    const int spawned = posix_spawnp(&pid, cargv[0], &actions, nullptr, cargv.data(), environ);
+    posix_spawn_file_actions_destroy(&actions);
     close(fds[1]);
+    if (spawned != 0) {
+        close(fds[0]);
+        out.ran = false;
+        out.output = "command not found: " + argv[0];
+        return out;
+    }
+
+    const std::int64_t deadline = now_ms() + kCommandDeadlineMs;
+    bool timed_out = false;
     std::string collected;
     std::array<char, 512> buf{};
-    ssize_t n = 0;
-    while ((n = read(fds[0], buf.data(), buf.size())) > 0) {
+    for (;;) {
+        const std::int64_t left = deadline - now_ms();
+        if (left <= 0) {
+            timed_out = true;
+            break;
+        }
+        pollfd pfd{fds[0], POLLIN, 0};
+        const int ready = poll(&pfd, 1, static_cast<int>(left));
+        if (ready < 0 && errno == EINTR) {
+            continue;
+        }
+        if (ready < 0) {
+            break;
+        }
+        if (ready == 0) {
+            timed_out = true;
+            break;
+        }
+        const ssize_t n = read(fds[0], buf.data(), buf.size());
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            break;  // EOF: the command closed its output
+        }
         collected.append(buf.data(), static_cast<std::size_t>(n));
     }
     close(fds[0]);
 
+    // The output closing is not the command ending: wait for that too, still
+    // inside the deadline.
     int status = 0;
-    waitpid(pid, &status, 0);
+    pid_t reaped = 0;
+    while (!timed_out) {
+        reaped = wait_child(pid, &status, WNOHANG);
+        if (reaped != 0) {
+            break;
+        }
+        if (now_ms() >= deadline) {
+            timed_out = true;
+            break;
+        }
+        usleep(10 * 1000);
+    }
+    if (timed_out) {
+        kill(pid, SIGKILL);
+        wait_child(pid, &status, 0);
+        out.ran = true;
+        out.exit_code = -1;
+        out.output = argv[0] + " did not finish within " +
+                     std::to_string(kCommandDeadlineMs / 1000) + " s";
+        return out;
+    }
+    if (reaped < 0) {
+        // Never read an untouched status of 0 as success.
+        out.ran = true;
+        out.exit_code = -1;
+        out.output = "could not collect " + argv[0] + "'s exit status";
+        return out;
+    }
 
     out.output = trim(collected);
     if (WIFEXITED(status)) {
         out.exit_code = WEXITSTATUS(status);
-        // 127 is our own marker for "could not exec", which is not the same
-        // as the command running and failing.
+        // 127 is the shell convention for "could not exec", which is not the
+        // same as the command running and failing.
         out.ran = out.exit_code != 127;
         if (!out.ran) {
             out.output = "command not found: " + argv[0];
@@ -235,6 +332,7 @@ Outcome apply(const Effects& fx, const Plan& plan) {
                     // so failing it must stop the whole plan. Carrying on would
                     // stop NetworkManager with nothing on disk saying we did.
                     out.needs_root = errno == EACCES || errno == EPERM;
+                    out.failed_step = step;
                     return out;
                 }
                 f << "networkmanager stopped by the P4wnP1 panel\n";
@@ -247,6 +345,7 @@ Outcome apply(const Effects& fx, const Plan& plan) {
                     out.ok = false;
                     out.error = "could not clear the borrow record at " + fx.marker_path;
                     out.needs_root = errno == EACCES || errno == EPERM;
+                    out.failed_step = step;
                     return out;
                 }
                 out.changed = true;
@@ -256,11 +355,14 @@ Outcome apply(const Effects& fx, const Plan& plan) {
             case Step::StopNetworkManager:
             case Step::StartNetworkManager: {
                 const char* verb = step == Step::StopNetworkManager ? "stop" : "start";
-                const CommandResult r = fx.run({"systemctl", verb, kUnit});
+                // Never prompt: there is no one at a terminal to answer, and a
+                // polkit agent asking would only stall until the deadline.
+                const CommandResult r = fx.run({"systemctl", verb, "--no-ask-password", kUnit});
                 if (!r.ran) {
                     out.ok = false;
                     out.unsupported = true;
                     out.error = r.output.empty() ? "systemctl is not available here" : r.output;
+                    out.failed_step = step;
                     return out;
                 }
                 if (r.exit_code != 0) {
@@ -269,6 +371,7 @@ Outcome apply(const Effects& fx, const Plan& plan) {
                     out.error = r.output.empty()
                                     ? std::string("systemctl ") + verb + " failed"
                                     : r.output;
+                    out.failed_step = step;
                     return out;
                 }
                 out.changed = true;
@@ -313,6 +416,36 @@ Outcome reconcile_now(const Effects& fx, bool want_armed) {
     }
 
     return apply(fx, plan);
+}
+
+std::string custody_note(bool want_armed, const Outcome& outcome) {
+    if (outcome.ok) {
+        if (!outcome.changed) {
+            return {};
+        }
+        return want_armed ? "NetworkManager paused while this gadget is up."
+                          : "NetworkManager running again.";
+    }
+    // Short and in the operator's terms; the path and errno belong in a log.
+    // A deploy that worked is never reported as failed over custody.
+    switch (outcome.failed_step) {
+        case Step::WriteMarker:
+            // Nothing was stopped: the record comes first.
+            return "Deployed. Wi-Fi left running, as it was.";
+        case Step::StopNetworkManager:
+            return "Deployed. NetworkManager could not be paused.";
+        case Step::StartNetworkManager:
+            // The one that matters: networking is DOWN and still owed back.
+            return "Deployed, but NetworkManager did not restart.";
+        case Step::ClearMarker:
+            // It did start; only the stale record is left, and the next
+            // reconcile clears it.
+            return "NetworkManager running again.";
+        case Step::Nothing:
+        default:
+            // The probe failed or the plan was refused: nothing was touched.
+            return "Deployed. Networking left as it was.";
+    }
 }
 
 } // namespace service::netcustody

@@ -4,7 +4,11 @@ set timeout 300
 set mode [lindex $argv 0]
 set dev $env(P4E2E_DEVICE)
 set pw $env(SSHPASS)
-set opts {-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR}
+# The normal known_hosts. With UserKnownHostsFile=/dev/null every connection
+# was a first one, so accept-new took ANY host key -- and the password went to
+# whoever answered at that address. accept-new still lets the first contact
+# with a device record its key; a key that later changes is refused.
+set opts {-o StrictHostKeyChecking=accept-new -o LogLevel=ERROR}
 switch $mode {
     ssh  { eval spawn -noecho ssh $opts $dev [list [lindex $argv 1]] }
     sudo { eval spawn -noecho ssh $opts -t $dev [list "sudo -S -p sudo-pw: [lindex $argv 1]"] }

@@ -8,7 +8,10 @@
 
 #include "asset_manager.h"
 #include "bindings.h"
+#include "cable_screen.h"
 #include "qr.h"
+#include "reach.h"
+#include "redact.h"
 #include "rpc_client.h"
 #include "theme.h"
 #include "token_source.h"
@@ -56,8 +59,20 @@ constexpr const char* kWebConsoleUrl = "http://172.24.0.1:8000";
 // The WPA join payload and the QR widget now live in view::qr, shared with the
 // first-run onboarding so the two cannot drift.
 
+// The "Join this device" card (Q). The engine's own AP card below only ever
+// appeared while the ENGINE's access point was up, which on the CardputerZero
+// it never is -- the sharing hotspot carries the same name and key instead --
+// so the join QR and the Wi-Fi password had become unreachable in the panel.
+bool g_join_open = false;
+service::SharingHotspot g_hotspot;
+
+// "Turn AP off" applies the loadout the device boots with, read when the
+// question is asked so the band can name it.
+std::string g_ap_off_loadout;
+
 void refresh(service::RpcClient& client) {
     g_info = client.fetch_wifi_info();
+    g_hotspot = service::read_sharing_hotspot();
     const service::Listing shelf = client.list_wifi_templates();
     g_listed_ok = shelf.ok;
     g_templates = shelf.items;
@@ -95,16 +110,58 @@ bool network_ap_active() {
     return g_info.ap_active;
 }
 
+bool network_join_card_open() {
+    return g_join_open;
+}
+
+void toggle_network_join_card(viewmodel::BaseViewModel& view_model) {
+    if (view_model.deploy_state() != 0) {
+        return; // a question is on screen; answer it first
+    }
+    g_join_open = !g_join_open;
+    // Fresh hotspot state on open: it may have been toggled on the System page
+    // a moment ago, and the card's first line is whether it is on.
+    if (g_join_open) {
+        g_hotspot = service::read_sharing_hotspot();
+    }
+    // Re-render through the cursor subject the screen observes. NOTIFY, not
+    // set: lv_subject_set_int only notifies when the value changes, so
+    // re-setting the same cursor drew nothing and Q looked dead.
+    lv_subject_notify(view_model.gadget_cursor_subject());
+}
+
 NetworkAction network_action() {
     return g_network_action;
 }
 
 void arm_network_apply(viewmodel::BaseViewModel& view_model) {
-    if (g_info.ap_active || !g_templates.empty()) {
-        if (view_model.deploy_state() == 0) {
-            g_network_action = NetworkAction::Apply;
-            view_model.set_deploy_state(1);
+    if (view_model.deploy_state() != 0) {
+        return;
+    }
+    if (g_info.ap_active) {
+        // The engine has no "stop AP" call, so turning it off means applying
+        // the boot loadout. That used to be a loadout literally named
+        // "startup", which most devices do not have, so the answer was an
+        // engine error about a template nobody had mentioned. Use the one the
+        // device is actually set to boot with, and say so when there is none.
+        service::RpcClient client(api_base(), token_path());
+        client.set_timeout_ms(1500);
+        const service::Listing boot = client.startup_loadout();
+        g_network_action = NetworkAction::Apply;
+        if (!boot.ok || boot.items.empty()) {
+            g_ap_off_loadout.clear();
+            g_message = boot.ok ? "No boot loadout set, so nothing to return to."
+                                : "Could not read the boot loadout.";
+            view_model.set_deploy_state(4);
+            return;
         }
+        g_ap_off_loadout = boot.items.front();
+        view_model.set_deploy_state(1);
+        return;
+    }
+    if (!g_templates.empty()) {
+        g_network_action = NetworkAction::Apply;
+        view_model.set_deploy_state(1);
     }
 }
 
@@ -124,16 +181,26 @@ void confirm_network_apply(viewmodel::BaseViewModel& view_model) {
     service::ActionOutcome out;
     std::string what;
 
+    std::string custody_note;
     if (g_info.ap_active) {
-        // Disarm: the engine has no "stop AP" RPC; the operator's expected
-        // return state is whatever "startup" prescribes.
-        out = client.deploy_loadout("startup");
-        what = "startup";
+        // Disarm: the engine has no "stop AP" RPC, so the boot loadout named
+        // when the question was asked is applied -- all of it, USB included.
+        if (g_ap_off_loadout.empty()) {
+            g_message = "No boot loadout set, so nothing to return to.";
+            view_model.set_deploy_state(4);
+            return;
+        }
+        out = client.deploy_loadout(g_ap_off_loadout);
+        what = g_ap_off_loadout;
+        if (out.ok) {
+            // A whole loadout can change the gadget; custody follows it.
+            custody_note = reconcile_network_after_deploy(client).note;
+        }
     }
     else {
         const std::string name = selected_name(view_model);
         if (name.empty()) {
-            g_message = "nothing selected";
+            g_message = "Nothing selected.";
             view_model.set_deploy_state(4);
             return;
         }
@@ -147,7 +214,8 @@ void confirm_network_apply(viewmodel::BaseViewModel& view_model) {
         refresh(client);
         g_message = g_info.ap_active
                         ? "AP is up. SSID + QR on screen; join to see the web console."
-                        : "Applied " + what + ".";
+                        : !custody_note.empty() ? custody_note
+                                                : "Applied " + what + ".";
         view_model.set_deploy_state(3);
     }
     else {
@@ -159,7 +227,7 @@ void confirm_network_apply(viewmodel::BaseViewModel& view_model) {
 void confirm_network_delete(viewmodel::BaseViewModel& view_model) {
     const std::string name = selected_name(view_model);
     if (name.empty()) {
-        g_message = "nothing selected";
+        g_message = "Nothing selected.";
         view_model.set_deploy_state(4);
         return;
     }
@@ -222,7 +290,7 @@ void arm_ethernet_delete(viewmodel::BaseViewModel& view_model) {
 void confirm_ethernet_apply(viewmodel::BaseViewModel& view_model) {
     const std::string name = ethernet_selected_name(view_model);
     if (name.empty()) {
-        g_message = "nothing selected";
+        g_message = "Nothing selected.";
         view_model.set_deploy_state(4);
         return;
     }
@@ -243,7 +311,7 @@ void confirm_ethernet_apply(viewmodel::BaseViewModel& view_model) {
 void confirm_ethernet_delete(viewmodel::BaseViewModel& view_model) {
     const std::string name = ethernet_selected_name(view_model);
     if (name.empty()) {
-        g_message = "nothing selected";
+        g_message = "Nothing selected.";
         view_model.set_deploy_state(4);
         return;
     }
@@ -311,6 +379,10 @@ void NetworkScreen::poll() {
 
 void NetworkScreen::build_content(lv_obj_t* content) {
     content_ = content;
+    // The join card shows the Wi-Fi password and its QR. It is closed on
+    // every visit: left open, it came back on screen the next time anyone
+    // paged here, long after its owner had walked away.
+    g_join_open = false;
 
     service::RpcClient client(api_base(), token_path());
     client.set_timeout_ms(1500);
@@ -346,6 +418,116 @@ void NetworkScreen::render() {
     const auto face = [](lv_font_t* f) -> const lv_font_t* {
         return f ? f : &lv_font_montserrat_12;
     };
+
+    // --- the join card (Q): before "nothing answered", so Q always opens it --
+    if (g_join_open) {
+        const bool have_identity = g_info.ok && !g_info.ap_ssid.empty() && !g_info.ap_psk.empty();
+        // + 8 px quiet zone = 92. 100 ran down into the note line: this
+        // page has ~118 px between the title bar and the key hints.
+        constexpr int kQrSize = 84;
+        // Without a name and key there is no QR, so the text takes the width.
+        const int x_text = have_identity ? metric::kGutter + kQrSize + 8 + 10 : metric::kGutter;
+        const int text_w = kScreenWidth - x_text - metric::kGutter;
+
+        if (have_identity) {
+            // Built from the DISPLAYED values, so with P4WNP1_REDACT the code
+            // carries the placeholders and not the real network.
+            lv_obj_t* qr = view::make_qr(content_,
+                                         view::wifi_qr_payload(service::display_ssid(g_info.ap_ssid),
+                                                               service::display_secret(g_info.ap_psk)),
+                                         kQrSize);
+            lv_obj_align(qr, LV_ALIGN_TOP_LEFT, metric::kGutter, 4);
+        }
+
+        const bool on = g_hotspot.known && g_hotspot.active;
+        int y = 4;
+        {
+            auto* head = lv_label_create(content_);
+            lv_label_set_text(head, !g_hotspot.known ? "Hotspot unavailable"
+                                    : on && !g_hotspot.sharing ? "Hotspot on, local only"
+                                    : on            ? "Hotspot is on"
+                                                    : "Hotspot is off");
+            lv_obj_set_style_text_font(head, face(f_value), 0);
+            lv_obj_set_style_text_color(head, on ? p.success : p.warning, 0);
+            lv_obj_align(head, LV_ALIGN_TOP_LEFT, x_text, y);
+            y += lv_font_get_line_height(face(f_value)) + 4;
+        }
+        // One line per fact, the key in a fixed column and the value beside
+        // it: a key line over a value line needed 24 px a row and, at the
+        // device font's line height, ran each value into the next key.
+        const int key_w = 62;
+        const auto row = [&](const char* k, const std::string& v, lv_color_t tone) {
+            auto* key = lv_label_create(content_);
+            lv_label_set_text(key, k);
+            lv_obj_set_style_text_font(key, face(f_note), 0);
+            lv_obj_set_style_text_color(key, p.text_secondary, 0);
+            lv_obj_align(key, LV_ALIGN_TOP_LEFT, x_text, y + 1);
+
+            auto* val = lv_label_create(content_);
+            lv_obj_set_style_text_font(val, face(f_value), 0);
+            lv_obj_set_style_text_color(val, tone, 0);
+            lv_obj_set_width(val, text_w - key_w);
+            lv_obj_set_height(val, lv_font_get_line_height(face(f_value)));
+            lv_label_set_long_mode(val, LV_LABEL_LONG_DOT);
+            lv_label_set_text(val, v.c_str());
+            lv_obj_align(val, LV_ALIGN_TOP_LEFT, x_text + key_w, y);
+            y += lv_font_get_line_height(face(f_value)) + 2;
+        };
+        if (have_identity) {
+            row("Wi-Fi", view::displayable(service::display_ssid(g_info.ap_ssid), face(f_value)), p.text);
+            row("Password", service::display_secret(g_info.ap_psk), p.brass);
+        }
+        else {
+            // No "-" rows: say what is missing and where it is set.
+            auto* why = lv_label_create(content_);
+            lv_obj_set_width(why, text_w);
+            lv_label_set_long_mode(why, LV_LABEL_LONG_WRAP);
+            lv_obj_set_style_text_font(why, face(f_label), 0);
+            lv_obj_set_style_text_color(why, p.text, 0);
+            lv_label_set_text(why, g_info.ok
+                                       ? "No hotspot name or password is set yet. Set them in the web console."
+                                       : "The engine is not answering, so the hotspot name and password are unknown.");
+            lv_obj_align(why, LV_ALIGN_TOP_LEFT, x_text, y);
+            lv_obj_update_layout(why);
+            y += lv_obj_get_height(why) + 4;
+        }
+        // This card is the hotspot's, so its address is always the one a
+        // phone on the hotspot opens. It used to switch to the home-network
+        // address while the hotspot was off, and the owner could not tell
+        // which network a given address belonged to; that one is in the note.
+        // Local only shows 192.168.44.1, which a phone keeps on Wi-Fi when that
+        // Wi-Fi has no internet (see service::hotspot_console).
+        row("Then open", service::hotspot_console(g_hotspot), p.text);
+
+        auto* note = lv_label_create(content_);
+        const lv_font_t* nf = face(f_note);
+        lv_obj_set_style_text_font(note, nf, 0);
+        lv_obj_set_style_text_color(note, p.text_disabled, 0);
+        lv_obj_set_width(note, kScreenWidth - (metric::kGutter * 2));
+        lv_obj_set_height(note, lv_font_get_line_height(nf));
+        lv_label_set_long_mode(note, LV_LABEL_LONG_DOT);
+        bool on_wifi = false;
+        const std::string lan = service::lan_console_address(&on_wifi);
+        std::string note_text;
+        if (on && !g_hotspot.sharing) {
+            note_text = "No internet: local only.  System > Share internet.";
+        }
+        else if (on) {
+            note_text = "Scan to join.  Anyone who sees this screen sees the password.";
+        }
+        else if (g_hotspot.known && !g_hotspot.sharing) {
+            note_text = "Off: System > Hotspot.  No internet: local only.";
+        }
+        else if (on_wifi) {
+            note_text = "Off: System > Hotspot.  On your Wi-Fi: " + lan;
+        }
+        else {
+            note_text = "Off: turn it on in System > Hotspot.  Q/Esc closes.";
+        }
+        lv_label_set_text(note, note_text.c_str());
+        lv_obj_align(note, LV_ALIGN_BOTTOM_LEFT, metric::kGutter, -2);
+        return;
+    }
 
     // --- nothing answered -------------------------------------------------
     if (!g_info.ok) {
@@ -397,7 +579,7 @@ void NetworkScreen::render() {
 
         if (g_ethernet_configs.empty()) {
             auto* none = lv_label_create(content_);
-            lv_label_set_text(none, g_ethernet_ok ? "No ethernet configs stored" : "shelf did not answer");
+            lv_label_set_text(none, g_ethernet_ok ? "No Ethernet setups saved" : "Could not read the saved list");
             lv_obj_set_style_text_font(none, face(f_value), 0);
             lv_obj_set_style_text_color(none, g_ethernet_ok ? p.text_secondary : p.error, 0);
             lv_obj_align(none, LV_ALIGN_TOP_LEFT, metric::kGutter, 24);
@@ -439,55 +621,61 @@ void NetworkScreen::render() {
         // web console. The QR carries the Wi-Fi join (WPA format, native
         // scanner support on both platforms); the text next to it is the
         // creds and the URL to visit once joined.
-        const std::string payload = view::wifi_qr_payload(g_info.ap_ssid, g_info.ap_psk);
-        constexpr int kQrSize = 110;
+        const std::string payload = view::wifi_qr_payload(service::display_ssid(g_info.ap_ssid),
+                                                          service::display_secret(g_info.ap_psk));
+        // 84 + 8 quiet zone, the join card's size: 110 ran 12 px past the
+        // content area and clipped the bottom finder pattern.
+        constexpr int kQrSize = 84;
         lv_obj_t* qr = view::make_qr(content_, payload, kQrSize);
         lv_obj_align(qr, LV_ALIGN_TOP_LEFT, metric::kGutter, 4);
 
-        // Right-side text column -------------------------------------------
-        const int x_text = metric::kGutter + kQrSize + 12;
+        // Right-side text column, the join card's rows and words.
+        const int x_text = metric::kGutter + kQrSize + 8 + 10;
+        const int text_w = kScreenWidth - x_text - metric::kGutter;
         int y = 4;
-
         {
             auto* mode = lv_label_create(content_);
-            lv_label_set_text(mode, "AP is UP");
+            lv_label_set_text(mode, "Hotspot is on");
             lv_obj_set_style_text_font(mode, face(f_value), 0);
             lv_obj_set_style_text_color(mode, p.success, 0);
             lv_obj_align(mode, LV_ALIGN_TOP_LEFT, x_text, y);
-            y += 16;
+            y += lv_font_get_line_height(face(f_value)) + 4;
         }
-
-        const auto creds_row = [&](const char* k, const std::string& v) {
+        const int key_w = 62;
+        const auto creds_row = [&](const char* k, const std::string& v, lv_color_t tone) {
             auto* key = lv_label_create(content_);
             lv_label_set_text(key, k);
             lv_obj_set_style_text_font(key, face(f_note), 0);
             lv_obj_set_style_text_color(key, p.text_secondary, 0);
-            lv_obj_align(key, LV_ALIGN_TOP_LEFT, x_text, y);
+            lv_obj_align(key, LV_ALIGN_TOP_LEFT, x_text, y + 1);
 
             auto* val = lv_label_create(content_);
             lv_label_set_text(val, v.c_str());
             lv_obj_set_style_text_font(val, face(f_value), 0);
-            lv_obj_set_style_text_color(val, p.text, 0);
-            lv_obj_set_width(val, kScreenWidth - x_text - metric::kGutter);
+            lv_obj_set_style_text_color(val, tone, 0);
+            lv_obj_set_width(val, text_w - key_w);
+            lv_obj_set_height(val, lv_font_get_line_height(face(f_value)));
             lv_label_set_long_mode(val, LV_LABEL_LONG_DOT);
-            lv_obj_align(val, LV_ALIGN_TOP_LEFT, x_text, y + 11);
-            y += 26;
+            lv_obj_align(val, LV_ALIGN_TOP_LEFT, x_text + key_w, y);
+            y += lv_font_get_line_height(face(f_value)) + 2;
         };
-
-        creds_row("SSID",  g_info.ap_ssid);
-        creds_row("Pass",  g_info.ap_psk);
-        creds_row("Open",  kWebConsoleUrl);
+        creds_row("Wi-Fi", view::displayable(service::display_ssid(g_info.ap_ssid), face(f_value)), p.text);
+        creds_row("Password", service::display_secret(g_info.ap_psk), p.brass);
+        // The engine's own AP serves the console on 172.24.0.1 (kWebConsoleUrl).
+        creds_row("Then open", std::string(kWebConsoleUrl).substr(7), p.text);
 
         // Warning: anyone looking at the screen sees the password. Small
         // print, dim, because the operator who turned the AP on chose this.
         auto* note = lv_label_create(content_);
-        lv_label_set_text(note, "anyone looking at this screen sees the password");
+        lv_label_set_text(note, "Scan to join. Anyone who sees this screen sees the password.");
         lv_obj_set_style_text_font(note, face(f_note), 0);
-        lv_obj_set_style_text_color(note, p.text_disabled, 0);
-        lv_obj_set_width(note, kScreenWidth - (metric::kGutter * 2));
-        lv_label_set_long_mode(note, LV_LABEL_LONG_DOT);
-        lv_obj_align(note, LV_ALIGN_BOTTOM_LEFT, metric::kGutter,
-                     state == 0 ? -2 : -36);
+        lv_obj_set_style_text_color(note, p.text_secondary, 0);
+        lv_obj_set_width(note, text_w);
+        lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
+        lv_obj_align(note, LV_ALIGN_TOP_LEFT, x_text, y + 4);
+        if (state != 0) {
+            lv_obj_add_flag(note, LV_OBJ_FLAG_HIDDEN);   // the band needs the room
+        }
 
         goto draw_band;
     }
@@ -500,7 +688,8 @@ void NetworkScreen::render() {
         char head[80];
         lv_color_t head_tone = p.text_secondary;
         if (m == "STA_CONNECTED" && !g_info.current_ssid.empty()) {
-            std::snprintf(head, sizeof(head), "Connected to %s", g_info.current_ssid.c_str());
+            std::snprintf(head, sizeof(head), "Connected to %s",
+                          service::display_ssid(g_info.current_ssid).c_str());
             head_tone = p.success;
         }
         else if (m.rfind("STA", 0) == 0) {
@@ -509,6 +698,10 @@ void NetworkScreen::render() {
         }
         else if (m.empty() || m == "UNKNOWN") {
             std::snprintf(head, sizeof(head), "Wi-Fi state unknown");
+        }
+        else if (m.rfind("AP", 0) == 0) {
+            std::snprintf(head, sizeof(head), "Wi-Fi: the engine's hotspot is up");
+            head_tone = p.success;
         }
         else {
             std::snprintf(head, sizeof(head), "Wi-Fi: %s", m.c_str());
@@ -557,7 +750,7 @@ void NetworkScreen::render() {
 
     if (g_templates.empty()) {
         auto* none = lv_label_create(content_);
-        lv_label_set_text(none, g_listed_ok ? "No Wi-Fi configs stored" : "shelf did not answer");
+        lv_label_set_text(none, g_listed_ok ? "No Wi-Fi setups saved" : "Could not read the saved list");
         lv_obj_set_style_text_font(none, face(f_value), 0);
         lv_obj_set_style_text_color(none, g_listed_ok ? p.text_secondary : p.error, 0);
         lv_obj_align(none, LV_ALIGN_TOP_LEFT, metric::kGutter, 24);
@@ -565,7 +758,7 @@ void NetworkScreen::render() {
         auto* why = lv_label_create(content_);
         lv_label_set_text(why,
                           g_listed_ok
-                              ? "Save a Wi-Fi config from the web UI, then it appears here."
+                              ? "Save a Wi-Fi setup in the web console; it appears here."
                               : "The service did not answer, so what is stored is unknown.");
         lv_obj_set_style_text_font(why, face(f_note), 0);
         lv_obj_set_style_text_color(why, p.text_disabled, 0);
@@ -636,7 +829,9 @@ draw_band:
                 }
             }
             else if (g_info.ap_active) {
-                prompt = "Turn AP off and go back to the startup Wi-Fi?";
+                // Honest about the size of it: a loadout sets USB and the
+                // rest, not just the radio.
+                prompt = "AP off: apply boot loadout " + g_ap_off_loadout + " (USB too)?";
                 tone = p.brass;
             }
             else if (g_network_action == NetworkAction::Delete) {

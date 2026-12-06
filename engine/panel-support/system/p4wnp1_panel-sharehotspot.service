@@ -1,0 +1,10 @@
+[Unit]
+Description=P4wnP1 internet-sharing hotspot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/p4wnp1-aloa/share-hotspot up 120
+ExecStop=/usr/lib/p4wnp1-aloa/share-hotspot down

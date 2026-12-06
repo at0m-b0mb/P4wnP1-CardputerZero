@@ -18,6 +18,8 @@ case "$1" in
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload || true
     fi
+    # Forget the uap0 drop-in that just went away (a reload, never a restart).
+    nmcli general reload conf >/dev/null 2>&1 || true
     echo "p4wnp1-aloa: removed. Your templates, payloads and images are still in $LIVE."
     echo "             'apt purge p4wnp1-aloa' deletes those too."
     ;;
@@ -32,9 +34,58 @@ case "$1" in
     if [ -n "$LIVE" ] && [ "$LIVE" = "/var/lib/p4wnp1" ] && [ -d "$LIVE" ]; then
         rm -rf -- /var/lib/p4wnp1
     fi
-    rm -f -- /etc/p4wnp1/initial.conf
+    # Every secret this package's first boot generated. Purge used to remove
+    # only initial.conf, so a purge-and-reinstall -- the way to rotate
+    # credentials that were shown, photographed or shared -- brought back the
+    # SAME admin password (auth.json is "left alone" when it exists), the same
+    # hotspot key and the same Bluetooth PIN. Found 2026-12-06.
+    rm -f -- /etc/p4wnp1/initial.conf /etc/p4wnp1/auth.json \
+             /etc/p4wnp1/generated-ap.psk /etc/p4wnp1/generated-bt.pin
+    # And the rest of what holds a secret. The engine writes each secret aside
+    # and renames it, so a crash mid-write leaves a .tmp with the key in it.
+    # sharehotspot.conf is where an owner overrides the hotspot's name and key.
+    # Without these the directory was never empty, so the rmdir below never
+    # ran either.
+    rm -f -- /etc/p4wnp1/generated-ap.psk.tmp /etc/p4wnp1/generated-bt.pin.tmp \
+             /etc/p4wnp1/sharehotspot.conf
+    rm -f -- /etc/p4wnp1/.auth-*.json.tmp
+    # First boot's report: the admin password and the Wi-Fi key in plain text.
+    # Shredded, not just unlinked, since that is what the panel's
+    # acknowledgement does to it too.
+    if [ -f /root/INITIAL_CREDENTIALS.txt ] && [ ! -L /root/INITIAL_CREDENTIALS.txt ]; then
+        shred -u /root/INITIAL_CREDENTIALS.txt 2>/dev/null || rm -f /root/INITIAL_CREDENTIALS.txt
+    fi
+    # Snapshots p4wnp1-update took (binaries, units, console) before it learned
+    # to refuse on a package install.
+    rm -rf -- /var/backups/p4wnp1
     # Only if empty: an operator may keep other things in here.
     rmdir /etc/p4wnp1 2>/dev/null || true
+
+    # The copies the handoff gave each user: the engine token and an
+    # unacknowledged first-run password. Only those files -- the rest of
+    # ~/.config/p4wnp1_panel is the panel's, not ours. Every account the
+    # handoff ever wrote to (uid 1000-59999 under /home: releases before
+    # 0.9.1~rc7-5 handed them to all of them, not only the sudo group).
+    #
+    # Removed AS THE USER: their home is theirs to fill with symlinks, and a
+    # root `rm` on a path inside it can be pointed anywhere. The timeout stops
+    # one user's hung home from stalling the purge.
+    getent passwd | awk -F: '$3 >= 1000 && $3 < 60000 && $6 ~ /^\/home\// { print $1 ":" $6 }' |
+    while IFS=: read -r user home; do
+        [ -n "$user" ] && [ -d "$home" ] || continue
+        timeout -k 3 15 runuser -u "$user" -- /bin/sh -c '
+            d="$1/.config/p4wnp1_panel"
+            [ -d "$d" ] || exit 0
+            for f in "$d/token" "$d/firstrun-creds" "$d"/.token.* "$d"/.firstrun-creds.*; do
+                if [ -f "$f" ] && [ ! -L "$f" ]; then
+                    shred -u -- "$f" 2>/dev/null || rm -f -- "$f"
+                else
+                    rm -f -- "$f"
+                fi
+            done
+            rm -f -- "$d/firstrun-ack"
+        ' p4wnp1-purge "$home" </dev/null >/dev/null 2>&1 || true
+    done
 
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload || true

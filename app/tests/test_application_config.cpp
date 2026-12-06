@@ -90,6 +90,40 @@ int main() {
         expect(contains(text, "setup_shown=yes"), "setup_shown added to existing section");
     }
 
+    // 4. One bad value does not cost the keys after it. The loader used to
+    //    stop at "dark_mode=on", the following save wrote defaults for
+    //    everything it had not reached, and setup_shown=yes became no.
+    {
+        {
+            std::ofstream out(path, std::ios::trunc);
+            out << "[application]\n"
+                << "dark_mode=on\n"
+                << "setup_shown=yes\n"
+                << "network_mode=share\n";
+        }
+        ApplicationConfig cfg;
+        std::string err;
+        expect(load_application_config(path, cfg, err), "a bad value does not fail the load");
+        expect(!err.empty(), "...but is named for the log");
+        expect(!cfg.dark_mode, "...and that key keeps its default");
+        expect(cfg.setup_shown, "keys after a bad value are still read");
+        expect(cfg.network_mode == "share", "...all of them");
+    }
+
+    // 5. The save replaces the file whole: no temp file is left beside it,
+    //    and what lands is complete.
+    {
+        ApplicationConfig cfg;
+        cfg.setup_shown = true;
+        cfg.dark_mode = true;
+        std::string err;
+        expect(save_application_config(path, cfg, err), "save by write-and-rename");
+        expect(!std::filesystem::exists(path + ".tmp"), "...leaves no temp file behind");
+        ApplicationConfig back;
+        expect(load_application_config(path, back, err) && back.dark_mode && back.setup_shown,
+               "...and the renamed file is the whole config");
+    }
+
     std::filesystem::remove_all(dir);
     std::printf("\n%s\n", failures ? "APP CONFIG FAILURES" : "ALL APP CONFIG CHECKS PASS");
     return failures ? 1 : 0;

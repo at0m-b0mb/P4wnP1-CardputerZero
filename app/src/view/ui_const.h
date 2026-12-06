@@ -61,7 +61,10 @@ constexpr Tone kBorder {0xD9D3C7, 0x2A2A2A};
 // clears AA on paper and still reads washed out on black.
 constexpr Tone kTextPrimary  {0x1A1713, 0xEDE8E0};
 constexpr Tone kTextSecondary{0x5C564B, 0xC2BBB1};
-constexpr Tone kTextDisabled {0x8C8578, 0x6E6A64};
+// "Disabled" also carries the small notes under cards (where to scan, which
+// log to read), so it clears 4.5:1 on a card in both themes while staying
+// a clear step below secondary.
+constexpr Tone kTextDisabled {0x766F63, 0x8A847C};
 
 // --- the one accent -----------------------------------------------------
 // Two golds, because one cannot do every job: brass stays legible as small

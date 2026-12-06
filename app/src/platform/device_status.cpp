@@ -58,10 +58,11 @@ void read_battery(DeviceStatus& status) {
         return;
     }
 
-    for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
-        if (ec) {
-            return;
-        }
+    // The error_code increment, not a range-for: the range-for's ++ THROWS on
+    // a read error, and this runs every second from an LVGL timer, where an
+    // uncaught exception takes the whole panel down.
+    for (std::filesystem::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto& entry = *it;
         std::string type;
         if (!read_text_file(entry.path() / "type", type) || type != "Battery") {
             continue;
@@ -105,12 +106,15 @@ void read_network(DeviceStatus& status) {
     }
 
     std::string connected_wifi_interface;
-    for (const auto& entry : std::filesystem::directory_iterator(root, ec)) {
-        if (ec || entry.path().filename() == "lo") {
+    // The error_code increment, for the same reason as read_battery above.
+    for (std::filesystem::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto& entry = *it;
+        if (entry.path().filename() == "lo") {
             continue;
         }
 
-        const bool wireless = std::filesystem::exists(entry.path() / "wireless", ec);
+        std::error_code probe;
+        const bool wireless = std::filesystem::exists(entry.path() / "wireless", probe);
         const bool connected = read_int_file(entry.path() / "carrier", 0) == 1;
         if (wireless) {
             status.wifi_present = true;

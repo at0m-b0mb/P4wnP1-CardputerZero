@@ -27,8 +27,9 @@ struct HelpRow {
 // inherited from the counter app this was scaffolded from, which described a
 // screen that has never existed here.
 //
-// At most five rows fit the panel; the page key and the shared keys live in
-// the footer rather than being repeated in every table.
+// Five rows fit the panel at the normal pitch and six packed tighter (see
+// update_rows); the page key and the shared keys live in the footer rather
+// than being repeated in every table.
 
 constexpr std::array<HelpRow, 5> kStatusRows = {{
     {"ARROWS", "Move the highlight"},
@@ -42,18 +43,18 @@ constexpr std::array<HelpRow, 5> kCableRows = {{
     {"UP / DOWN", "Move the cursor"},
     {"SPACE", "Toggle a function"},
     {"ENTER", "Deploy (asks first)"},
+    {"D", "Mass-storage disk image"},
     {"L", "Load a stored USB preset"},
-    {"Y / N", "Answer the question"},
 }};
 
 // The last row is the one thing a payload needs that no key gives it: the
-// device must face the target. In Host mode a job "starts" and types nothing.
+// device must face the target. With USB-SW on HUB a job "starts" and types nothing.
 constexpr std::array<HelpRow, 5> kPayloadsRows = {{
     {"UP / DOWN", "Move the cursor"},
     {"ENTER", "Run it (asks first)"},
     {"S", "Stop everything"},
     {"Y / N", "Answer the question"},
-    {"USB", "SLAVE switch, right USB-C"},
+    {"USB", "USB-SW left, right USB-C"},
 }};
 
 constexpr std::array<HelpRow, 5> kLoadoutsRows = {{
@@ -79,7 +80,10 @@ constexpr std::array<HelpRow, 4> kSystemRows = {{
     {"", "Auto-start toggles instantly"},
 }};
 
-constexpr std::array<HelpRow, 5> kNetworkRows = {{
+constexpr std::array<HelpRow, 6> kNetworkRows = {{
+    // Short enough for one line: at 32 characters it wrapped, and in the
+    // packed six-row layout the second line ran into the title.
+    {"Q", "Join QR and Wi-Fi password"},
     {"UP / DOWN", "Pick a config"},
     {"ENTER", "Apply it (asks first)"},
     {"DEL", "Delete it (asks first)"},
@@ -92,8 +96,22 @@ constexpr std::array<HelpRow, 5> kBluetoothRows = {{
     {"ENTER", "Apply it (asks first)"},
     {"DEL", "Delete it (asks first)"},
     {"Y / N", "Answer the question"},
-    {"", "Save new configs from the web UI"},
+    {"", "Save new ones in the web console"},
 }};
+
+static_assert(kStatusRows.size() <= HelpPopup::kMaxRows && kCableRows.size() <= HelpPopup::kMaxRows &&
+              kPayloadsRows.size() <= HelpPopup::kMaxRows && kLoadoutsRows.size() <= HelpPopup::kMaxRows &&
+              kJobsRows.size() <= HelpPopup::kMaxRows && kSystemRows.size() <= HelpPopup::kMaxRows &&
+              kNetworkRows.size() <= HelpPopup::kMaxRows && kBluetoothRows.size() <= HelpPopup::kMaxRows,
+              "a help table has more rows than the popup can hold");
+
+// The row box: five 16 px rows with a 1 px gap fill its 88 px. A six-row
+// table packs to 15 px rows with no gap and starts 2 px higher, which still
+// ends above the footer; five-row pages keep their tuned layout exactly.
+constexpr int kRowsTop = 35, kRowsHeight = 88, kRowH = 16, kRowGap = 1;
+constexpr int kTightTop = 33, kTightHeight = 92, kTightRowH = 15;
+static_assert(kTightRowH * static_cast<int>(HelpPopup::kMaxRows) <= kTightHeight,
+              "six packed rows must fit the box");
 
 // What the badge calls each page, and which table it draws.
 struct PageHelp {
@@ -173,12 +191,13 @@ void HelpPopup::build() {
     lv_obj_align(page_badge_, LV_ALIGN_TOP_RIGHT, -10, 7);
 
     auto* rows = lv_obj_create(panel_);
+    rows_box_ = rows;
     lv_obj_remove_style_all(rows);
-    lv_obj_set_size(rows, 268, 88);
-    lv_obj_align(rows, LV_ALIGN_TOP_MID, 0, 35);
+    lv_obj_set_size(rows, 268, kRowsHeight);
+    lv_obj_align(rows, LV_ALIGN_TOP_MID, 0, kRowsTop);
     lv_obj_set_flex_flow(rows, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_flex_align(rows, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_set_style_pad_row(rows, 1, 0);
+    lv_obj_set_style_pad_row(rows, kRowGap, 0);
     lv_obj_clear_flag(rows, LV_OBJ_FLAG_SCROLLABLE);
 
     auto* key_font = assets_.load_standard_font(11);
@@ -186,7 +205,7 @@ void HelpPopup::build() {
     for (auto& widgets : rows_) {
         widgets.row = lv_obj_create(rows);
         lv_obj_remove_style_all(widgets.row);
-        lv_obj_set_size(widgets.row, LV_PCT(100), 16);
+        lv_obj_set_size(widgets.row, LV_PCT(100), kRowH);
         lv_obj_clear_flag(widgets.row, LV_OBJ_FLAG_SCROLLABLE);
 
         widgets.key = lv_label_create(widgets.row);
@@ -247,12 +266,19 @@ bool HelpPopup::visible() const {
 void HelpPopup::update_rows(model::AppPage page) {
     const PageHelp help = help_for(page);
     lv_label_set_text(page_badge_, help.badge);
+    const bool tight = help.count > 5;
+    if (rows_box_) {
+        lv_obj_set_height(rows_box_, tight ? kTightHeight : kRowsHeight);
+        lv_obj_align(rows_box_, LV_ALIGN_TOP_MID, 0, tight ? kTightTop : kRowsTop);
+        lv_obj_set_style_pad_row(rows_box_, tight ? 0 : kRowGap, 0);
+    }
     for (std::size_t i = 0; i < rows_.size(); ++i) {
         if (i >= help.count) {
             lv_obj_add_flag(rows_[i].row, LV_OBJ_FLAG_HIDDEN);
             continue;
         }
         lv_obj_remove_flag(rows_[i].row, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_set_height(rows_[i].row, tight ? kTightRowH : kRowH);
         lv_label_set_text(rows_[i].key, help.rows[i].key);
         lv_label_set_text(rows_[i].action, help.rows[i].action);
     }

@@ -23,6 +23,13 @@
 
 namespace service {
 
+// One mass-storage medium: an image name and whether it is presented as a
+// CD-ROM (read-only optical) rather than a writable flash drive.
+struct UmsDisk {
+    std::string file;
+    bool cdrom = false;
+};
+
 struct DeployOutcome {
     bool ok = false;
     std::string error;       // why not, in words the screen can show
@@ -51,6 +58,11 @@ struct RpcResult {
     std::string error;  // transport-level failure, empty when the server answered
 };
 
+// A Bluetooth address as the engine sends it (proto bytes, base64 in JSON)
+// in the form people read: "AA:BB:CC:DD:EE:FF". Anything that does not decode
+// to exactly six bytes is returned unchanged.
+std::string bluetooth_address_text(const std::string& encoded);
+
 class RpcClient {
 public:
     RpcClient(std::string base_url, std::string token_path);
@@ -62,7 +74,9 @@ public:
 
     // The five reads the Status screen needs. Each failure leaves its own
     // *_ok flag clear rather than failing the whole snapshot, so a device with
-    // no Wi-Fi subsystem still reports its USB state.
+    // no Wi-Fi subsystem still reports its USB state. A TRANSPORT failure
+    // (nothing answered) stops the snapshot there: the rest would only time
+    // out the same way, one after another, on the UI thread.
     StatusSnapshot fetch_status();
 
     // True when the service answered the cheapest call we have.
@@ -85,7 +99,25 @@ public:
     //
     // enabled_keys are the toggle keys to switch on; every other known toggle
     // is switched off, so the deployed composition is exactly what was ticked.
-    DeployOutcome deploy_gadget(const std::vector<std::string>& enabled_keys);
+    //
+    // `disk`, when given and use_UMS is among enabled_keys, is the image the
+    // mass-storage drive presents: a BARE name from list_ums_images (the
+    // engine refuses paths) or "" for an empty drive. Without it the deployed
+    // gadget's own ums_settings are carried, as every other field is.
+    DeployOutcome deploy_gadget(const std::vector<std::string>& enabled_keys,
+                                const UmsDisk* disk = nullptr);
+
+    // Mass-storage images the engine would accept, by bare name: flash-drive
+    // images (.img/.bin) or CD-ROM images (.iso).
+    Listing list_ums_images(bool cdrom);
+
+    // The disk the deployed gadget presents. False when the service could not
+    // be read; `disk.file` is "" for an empty drive.
+    bool deployed_ums(UmsDisk& disk);
+
+    // The use_* toggles that are ON in the deployed gadget. False when the
+    // service could not be read.
+    bool deployed_functions(std::vector<std::string>& on);
 
     // Stored payloads, by bare name.
     //
@@ -117,6 +149,12 @@ public:
 
     ActionOutcome deploy_loadout(const std::string& name);
     ActionOutcome set_startup_loadout(const std::string& name);
+    // No loadout at boot. The engine stores the name as given, and an empty
+    // one fails the boot-time lookup exactly as an unset one does, so the
+    // service falls back to its startup script either way. A separate call
+    // rather than set_startup_loadout(""), which refuses an empty name so a
+    // blank selection can never reach the wire by accident.
+    ActionOutcome clear_startup_loadout();
     ActionOutcome delete_loadout(const std::string& name);
 
     // --- jobs -------------------------------------------------------------

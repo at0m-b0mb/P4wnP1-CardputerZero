@@ -13,7 +13,6 @@ set(APP_DEBIAN_ARCHITECTURE "arm64" CACHE STRING "Debian package architecture")
 # still a template/M5Stack identity, so set your own name and email here.
 set(APP_MAINTAINER "at0m-b0mb <99875896+at0m-b0mb@users.noreply.github.com>" CACHE STRING "Debian package maintainer")
 set(APP_PACKAGE_DESCRIPTION "P4wnP1 A.L.O.A. on-device panel" CACHE STRING "Debian package summary")
-set(APP_INSTALL_SYSTEMD_SERVICE ON CACHE BOOL "Install a systemd service file for embedded deployments")
 
 set(APP_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/generated/package")
 configure_file(
@@ -22,57 +21,12 @@ configure_file(
     @ONLY
 )
 
-if(APP_INSTALL_SYSTEMD_SERVICE)
-    configure_file(
-        "${CMAKE_CURRENT_LIST_DIR}/templates/app.service.in"
-        "${APP_GENERATED_DIR}/${PROJECT_NAME}.service"
-        @ONLY
-    )
-    # The handoff path+oneshot: mirror the engine token to the panel user and
-    # hand the first-run credentials down. One mechanism, both jobs.
-    configure_file(
-        "${CMAKE_CURRENT_LIST_DIR}/templates/panel-handoff.service.in"
-        "${APP_GENERATED_DIR}/${PROJECT_NAME}-handoff.service"
-        @ONLY
-    )
-    configure_file(
-        "${CMAKE_CURRENT_LIST_DIR}/templates/panel-handoff.path.in"
-        "${APP_GENERATED_DIR}/${PROJECT_NAME}-handoff.path"
-        @ONLY
-    )
-    configure_file(
-        "${CMAKE_CURRENT_LIST_DIR}/templates/sharehotspot.service.in"
-        "${APP_GENERATED_DIR}/${PROJECT_NAME}-sharehotspot.service"
-        @ONLY
-    )
-    # User-session units: the panel itself, and the auto-start gate that
-    # watches for the engine token and starts the panel when P4wnP1 is up.
-    configure_file(
-        "${CMAKE_CURRENT_LIST_DIR}/templates/panel-user.service.in"
-        "${APP_GENERATED_DIR}/user/${PROJECT_NAME}.service"
-        @ONLY
-    )
-    configure_file(
-        "${CMAKE_CURRENT_LIST_DIR}/templates/panel-gate.timer.in"
-        "${APP_GENERATED_DIR}/user/${PROJECT_NAME}-gate.timer"
-        @ONLY
-    )
-    configure_file(
-        "${CMAKE_CURRENT_LIST_DIR}/templates/panel-gate.service.in"
-        "${APP_GENERATED_DIR}/user/${PROJECT_NAME}-gate.service"
-        @ONLY
-    )
-endif()
-
 install(TARGETS ${PROJECT_NAME}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 
 install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/config/p4wnp1_panel.conf"
     DESTINATION "/etc"
-)
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/config/sharehotspot.conf"
-    DESTINATION "/etc/${PROJECT_NAME}"
 )
 
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/assets/audio/"
@@ -97,42 +51,34 @@ install(FILES "${APP_GENERATED_DIR}/${PROJECT_NAME}.desktop"
     DESTINATION "${CMAKE_INSTALL_DATADIR}/APPLaunch/applications"
 )
 
-if(APP_INSTALL_SYSTEMD_SERVICE)
-    install(FILES "${APP_GENERATED_DIR}/${PROJECT_NAME}.service"
-        DESTINATION "${CMAKE_INSTALL_LIBDIR}/systemd/system"
-    )
+# The launch wrapper the .desktop entry runs. /usr/lib/<project>/, not
+# /usr/libexec: the store's install-path policy allows only package-named
+# directories under /usr/share, /usr/lib, /opt and /var/lib.
+#
+# Nothing here runs as root. The store rejects packages that ship root system
+# units, so the panel's privileged half (token/creds handoff, the sharing
+# hotspot, the auto-start user units) ships in p4wnp1-aloa, the engine package.
+install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/launch.sh"
+    DESTINATION "lib/${PROJECT_NAME}"
+    RENAME "launch"
+)
+
+# The engine installer: run as root only through `sudo -S` from the panel's
+# setup screen, with the owner's password. It installs nothing but the engine
+# bundled below, and checks its SHA-256 first.
+install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/install-engine.sh"
+    DESTINATION "lib/${PROJECT_NAME}"
+    RENAME "install-engine"
+)
+
+# The engine itself, as data (build-deb.sh puts it here). A package without
+# it still builds -- the panel then offers no install -- but build-deb.sh
+# refuses to make one.
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/engine/engine.manifest")
     install(FILES
-        "${APP_GENERATED_DIR}/${PROJECT_NAME}-handoff.service"
-        "${APP_GENERATED_DIR}/${PROJECT_NAME}-handoff.path"
-        "${APP_GENERATED_DIR}/${PROJECT_NAME}-sharehotspot.service"
-        DESTINATION "${CMAKE_INSTALL_LIBDIR}/systemd/system"
-    )
-    # The root helper the handoff units run. /usr/libexec/<project>/handoff,
-    # matching the ExecStart in the generated service unit.
-    install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/handoff.sh"
-        DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/${PROJECT_NAME}"
-        RENAME "handoff"
-    )
-    install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/launch.sh"
-        DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/${PROJECT_NAME}"
-        RENAME "launch"
-    )
-    install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/packaging/share-hotspot.sh"
-        DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}/${PROJECT_NAME}"
-        RENAME "share-hotspot"
-    )
-    # /usr/lib, not /etc: package-owned NM config, no conffile prompt on upgrade.
-    install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/packaging/nm-uap0-unmanaged.conf"
-        DESTINATION "/usr/lib/NetworkManager/conf.d"
-        RENAME "90-${PROJECT_NAME}-uap0.conf"
-    )
-    # User-session units live beside the system APPLaunch.service in
-    # /usr/lib/systemd/user/ so they participate in the same session manager.
-    install(FILES
-        "${APP_GENERATED_DIR}/user/${PROJECT_NAME}.service"
-        "${APP_GENERATED_DIR}/user/${PROJECT_NAME}-gate.timer"
-        "${APP_GENERATED_DIR}/user/${PROJECT_NAME}-gate.service"
-        DESTINATION "${CMAKE_INSTALL_LIBDIR}/systemd/user"
+        "${CMAKE_CURRENT_SOURCE_DIR}/packaging/engine/p4wnp1-aloa.deb"
+        "${CMAKE_CURRENT_SOURCE_DIR}/packaging/engine/engine.manifest"
+        DESTINATION "${CMAKE_INSTALL_DATADIR}/${APP_NAME}/engine"
     )
 endif()
 
@@ -204,7 +150,7 @@ endif()
 # so shlibdeps will never discover them. Without these a fresh-image install
 # would have the panel but no way to run the hotspot or manage interfaces.
 set(CPACK_DEBIAN_PACKAGE_DEPENDS_EXTRA
-    "iw, hostapd, dnsmasq-base, iptables, network-manager, curl, systemd")
+    "network-manager, systemd")
 if(CPACK_DEBIAN_PACKAGE_DEPENDS AND NOT "${CPACK_DEBIAN_PACKAGE_DEPENDS}" STREQUAL "")
     set(CPACK_DEBIAN_PACKAGE_DEPENDS
         "${CPACK_DEBIAN_PACKAGE_DEPENDS}, ${CPACK_DEBIAN_PACKAGE_DEPENDS_EXTRA}")
@@ -248,6 +194,7 @@ configure_file(
 # which is the gap 0.3.1 had to correct in the README.
 set(CPACK_DEBIAN_PACKAGE_CONTROL_EXTRA
     "${APP_GENERATED_DIR}/conffiles"
+    "${CMAKE_CURRENT_SOURCE_DIR}/packaging/preinst"
     "${CMAKE_CURRENT_SOURCE_DIR}/packaging/postinst"
     "${CMAKE_CURRENT_SOURCE_DIR}/packaging/prerm"
     "${CMAKE_CURRENT_SOURCE_DIR}/packaging/postrm")

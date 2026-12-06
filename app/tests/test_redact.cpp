@@ -32,13 +32,22 @@ int main() {
     check(redact_ip("1.2.3.4.5") == "1.2.3.4.5", "...five octets are not an address either");
 
     std::printf("\n  wi-fi\n");
-    check(redact_wifi("AP HomeNetwork") == "AP <ssid>", "the SSID goes, the mode stays");
-    check(redact_wifi("AP HomeNetwork").find("Home") == std::string::npos,
+    // Fixtures in the engine's own WiFiStateMode names (proto/grpc.proto).
+    check(redact_wifi("AP_UP HomeNetwork") == "AP_UP <ssid>", "the SSID goes, the mode stays");
+    check(redact_wifi("AP_UP HomeNetwork").find("Home") == std::string::npos,
           "...with no trace of the name");
+    check(redact_wifi("STA_CONNECTED Home Net") == "STA_CONNECTED <ssid>",
+          "an SSID with a space goes whole");
+    check(redact_wifi("STA_NOT_CONNECTED") == "STA_NOT_CONNECTED",
+          "a bare mode is not an SSID and is left alone");
+    check(redact_wifi("AP_UP") == "AP_UP", "...nor is a bare AP_UP");
     check(redact_wifi("MyPrivateSSID") == "<ssid>", "a bare SSID is replaced wholesale");
+    check(redact_wifi("Home Net") == "<ssid>", "...and one with a space leaks no first word");
     check(redact_wifi("idle") == "idle", "'idle' describes the radio, not a network");
     check(redact_wifi("unavailable") == "unavailable", "...so does 'unavailable'");
     check(redact_wifi("") == "", "...and empty stays empty");
+    check(describe_wifi(redact_wifi("STA_NOT_CONNECTED")) == "client, not connected",
+          "an unjoined radio still reads as unjoined once redacted");
 
     std::printf("\n  operator-chosen names\n");
     check(redact_name("my-office-rig", 0) == "item 1", "a loadout name is replaced");
@@ -49,12 +58,17 @@ int main() {
     {
         set_redaction(false);
         check(display_ip("172.16.0.1") == "172.16.0.1", "off by default: the real value is shown");
-        check(display_wifi("AP HomeNetwork") == "AP HomeNetwork", "...and the real SSID");
+        check(display_wifi("AP_UP HomeNetwork") == "AP_UP HomeNetwork", "...and the real SSID");
+        check(display_ssid("HomeNetwork") == "HomeNetwork" && display_secret("hunter22") == "hunter22",
+              "...and the Network page's name and password");
         check(display_name("office-rig", 0) == "office-rig", "...and the real name");
 
         set_redaction(true);
         check(display_ip("172.16.0.1") == "172.16.x.x", "on: the address is masked");
-        check(display_wifi("AP HomeNetwork") == "AP <ssid>", "...the SSID is masked");
+        check(display_wifi("AP_UP HomeNetwork") == "AP_UP <ssid>", "...the SSID is masked");
+        check(display_ssid("HomeNetwork") == "<ssid>", "...a bare SSID is masked");
+        check(display_secret("hunter22") == "<password>", "...and so is the password");
+        check(display_secret("").empty(), "...but an absent one stays absent");
         check(display_name("office-rig", 0) == "item 1", "...the name is masked");
         set_redaction(false);
     }

@@ -32,9 +32,11 @@ namespace view::widgets {
 
 class Onboarding : public BaseWidgets {
 public:
-    // acknowledged == true when the user finished the walkthrough (clear the
-    // one-time creds); false when they skipped it (mark it shown, but leave the
-    // creds so a later manual open can still display them).
+    // acknowledged == true only when the user finished the walkthrough AND the
+    // admin password was actually on screen: acknowledging shreds every copy,
+    // so a password that never arrived must not be acknowledged away. Skipped,
+    // or finished before the password arrived: false, the creds stay, and the
+    // walkthrough comes back on the next open (see pending_firstrun_creds).
     using FinishFn = std::function<void(bool acknowledged)>;
 
     Onboarding(lv_obj_t* parent,
@@ -45,8 +47,17 @@ public:
     void set_on_finish(FinishFn on_finish);
 
     void show();
+    // Just the hotspot card (name, key, QR, console address), shown when the
+    // owner turns the hotspot on. Never the admin password: that is shown once,
+    // in the walkthrough. Enter or Esc closes it; it acknowledges nothing.
+    // Does nothing while the walkthrough itself is up.
+    void show_hotspot_card();
     void hide();
     bool visible() const;
+    // True while the walkthrough is up holding a one-time admin password. The
+    // remote mirror withholds the screen then: the password exists to reach
+    // whoever stands over the device, never a browser.
+    bool holds_secret() const;
 
     // Feed a key while visible. Returns true if it was consumed (always, when
     // visible). Arrows/Enter move through the steps; Enter on the last step
@@ -55,9 +66,13 @@ public:
 
 private:
     void render_step();
+    void render_signin(const lv_font_t* f_small, const lv_font_t* f_value);
+    void render_hotspot(const lv_font_t* f_small, const lv_font_t* f_value);
     void finish(bool acknowledged);
     void apply_theme();
     static void theme_observer_cb(lv_observer_t* observer, lv_subject_t* subject);
+    static void creds_timer_cb(lv_timer_t* timer);
+    void stop_creds_timer();
 
     viewmodel::BaseViewModel& view_model_;
     app::AssetManager& assets_;
@@ -68,7 +83,19 @@ private:
     lv_obj_t* footer_{nullptr};
     int step_{0};
     service::FirstRunCreds creds_{};
+    // The panel can open before the engine's first boot has handed the creds
+    // down (seen on a fresh install: the walkthrough rendered ~20 s before the
+    // handoff). While the walkthrough is up the creds are re-read every second
+    // and the step redrawn when they land.
+    lv_timer_t* creds_timer_{nullptr};
+    bool password_shown_{false};
+    bool hotspot_card_{false};  // showing only the hotspot card, not the tour
     FinishFn on_finish_{};
 };
+
+// The System page turns the hotspot on; the card lives with the shortcut
+// controller. This is the one wire between them.
+void set_hotspot_card_handler(std::function<void()> handler);
+void request_hotspot_card();
 
 } // namespace view::widgets

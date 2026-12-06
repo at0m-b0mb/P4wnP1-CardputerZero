@@ -13,9 +13,11 @@
 #include "creds_source.h"
 #include "help_popup.h"
 #include "logger.h"
+#include "engine_setup.h"
 #include "onboarding.h"
 #include "linux_input.h"
 #include "screenshot_service.h"
+#include "screen_mirror.h"
 #include "screen_manager.h"
 #include "cable_screen.h"
 #include "payloads_screen.h"
@@ -28,8 +30,11 @@
 #include "theme.h"
 #include "toast.h"
 
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
+#include <signal.h>
+#include <unistd.h>
 #include <memory>
 #include <string>
 #include <vector>
@@ -65,6 +70,13 @@
 namespace app {
 namespace {
 
+// SIGTERM is how the package asks a running panel to go (prerm, on removal
+// and on the panel's own Uninstall). Without a handler it killed the process
+// mid-frame and left the mirror socket behind; now the loop ends the normal
+// way, the same as holding Esc.
+volatile std::sig_atomic_t g_terminate = 0;
+void on_terminate(int) { g_terminate = 1; }
+
 void quit_requested_observer(lv_observer_t* observer, lv_subject_t* subject) {
     auto* running = static_cast<bool*>(lv_observer_get_user_data(observer));
     if (running && lv_subject_get_int(subject)) {
@@ -97,6 +109,32 @@ std::string writable_config_path() {
 #endif
 }
 
+// The starting point for a load-modify-save of the user's config.
+//
+// The user's file when there is one. When there is not yet -- the first save
+// on a fresh install -- the packaged defaults the panel actually started
+// from, so that first save does not replace what /etc said with built-in
+// defaults. False when the user's file exists but could not be read: saving
+// then would overwrite a config we never saw with defaults, so the caller
+// must not save at all.
+bool load_config_for_update(const std::string& user_path,
+                            ApplicationConfig& config,
+                            std::string& error) {
+    std::error_code filesystem_error;
+    if (std::filesystem::exists(user_path, filesystem_error)) {
+        return load_application_config(user_path, config, error);
+    }
+    if (filesystem_error) {
+        error = "could not check " + user_path + ": " + filesystem_error.message();
+        return false;
+    }
+    if (user_path != APP_CONFIG_FILE) {
+        std::string ignored;
+        load_application_config(APP_CONFIG_FILE, config, ignored);  // defaults if absent
+    }
+    return true;
+}
+
 void persist_dark_mode_observer(lv_observer_t* observer, lv_subject_t* subject) {
     auto* persistence = static_cast<DarkModePersistence*>(lv_observer_get_user_data(observer));
     if (!persistence) {
@@ -113,7 +151,11 @@ void persist_dark_mode_observer(lv_observer_t* observer, lv_subject_t* subject) 
     // rather than resetting it to its default on every theme toggle.
     ApplicationConfig config;
     std::string error;
-    load_application_config(persistence->config_path, config, error);
+    if (!load_config_for_update(persistence->config_path, config, error)) {
+        LOG_WARN("not saving dark_mode: {} could not be read ({})",
+                 persistence->config_path, error);
+        return;
+    }
     config.dark_mode = dark_mode;
     if (save_application_config(persistence->config_path, config, error)) {
         LOG_INFO("saved config: {} (dark_mode={})",
@@ -130,12 +172,22 @@ public:
         : view_model_(view_model),
           toast_(std::make_unique<view::widgets::Toast>(lv_layer_top(), view_model, assets)),
           help_popup_(std::make_unique<view::widgets::HelpPopup>(lv_layer_top(), view_model, assets)),
-          onboarding_(std::make_unique<view::widgets::Onboarding>(lv_layer_top(), view_model, assets)) {
+          onboarding_(std::make_unique<view::widgets::Onboarding>(lv_layer_top(), view_model, assets)),
+          engine_setup_(std::make_unique<view::widgets::EngineSetup>(lv_layer_top(), view_model, assets)) {
         toast_->build();
         help_popup_->build();
         onboarding_->build();
+        engine_setup_->build();
         platform::set_global_key_listener(global_key_listener, this);
         platform::set_key_release_listener(key_release_listener, this);
+        // Turning the hotspot on (System page) brings up its card: name, key,
+        // QR and address, the way the walkthrough showed them, minus the
+        // one-time admin password.
+        view::widgets::set_hotspot_card_handler([this] {
+            help_popup_->hide();
+            toast_->hide();
+            onboarding_->show_hotspot_card();
+        });
     }
 
     void set_onboarding_finish(view::widgets::Onboarding::FinishFn on_finish) {
@@ -146,7 +198,22 @@ public:
         onboarding_->show();
     }
 
+    void set_engine_setup_close(view::widgets::EngineSetup::CloseFn on_close) {
+        engine_setup_->set_on_close(std::move(on_close));
+    }
+
+    void show_engine_setup(const service::engine::Bundle& bundle, service::engine::Need need) {
+        help_popup_->hide();
+        toast_->hide();
+        engine_setup_->show(bundle, need);
+    }
+
+    bool showing_secret() const {
+        return onboarding_ && onboarding_->holds_secret();
+    }
+
     ~ShortcutController() {
+        view::widgets::set_hotspot_card_handler(nullptr);
         platform::clear_key_release_listener(key_release_listener, this);
         platform::clear_global_key_listener(global_key_listener, this);
     }
@@ -154,6 +221,17 @@ public:
 private:
     bool handle_key(uint32_t key, bool long_pressed) {
         if (key == platform::kKeyPrintScreen) {
+            // Never while the walkthrough holds the one-time admin password:
+            // the capture is a PNG in ~/Pictures/Screenshots that outlives the
+            // shred the acknowledgement triggers. The remote mirror withholds
+            // the same frames for the same reason. Swallowed quietly, because
+            // a toast would be drawn over the password it is protecting.
+            if (showing_secret()) {
+                if (!long_pressed) {
+                    LOG_INFO("screenshot refused: the admin password is on screen");
+                }
+                return true;
+            }
             if (!long_pressed) {
                 const auto result = platform::screenshot::capture_active_screen();
                 if (result.success) {
@@ -171,6 +249,16 @@ private:
                                  view::widgets::ToastTone::Error,
                                  3200);
                 }
+            }
+            return true;
+        }
+
+        // The engine installer comes before everything, the walkthrough
+        // included, and owns the keyboard while it is up (its password field
+        // takes every printable key as text).
+        if (engine_setup_->visible()) {
+            if (!long_pressed) {
+                return engine_setup_->handle_key(key);
             }
             return true;
         }
@@ -435,6 +523,11 @@ private:
                 case LV_KEY_ENTER:
                     if (view_model_.deploy_state() == 0 &&
                         !screen::selection_over_budget(view_model_)) {
+                        // A plain Enter is always a deploy of the toggles. An
+                        // L cancelled with N or Esc used to leave the band in
+                        // preset mode, so this Enter asked "Load USB preset
+                        // X?" and Y loaded a preset nobody had picked.
+                        screen::reset_cable_action();
                         view_model_.set_deploy_state(1);
                     }
                     return true;
@@ -442,6 +535,15 @@ private:
                 case 'L':
                     if (view_model_.deploy_state() == 0) {
                         screen::arm_usb_preset(view_model_);
+                    }
+                    return true;
+                case 'd':
+                case 'D':
+                    // The mass-storage disk. Local only, like the toggles:
+                    // nothing reaches the host until a deploy is confirmed.
+                    if (view_model_.deploy_state() == 0) {
+                        screen::cycle_disk();
+                        view_model_.notify_deploy_state();
                     }
                     return true;
                 case 'y':
@@ -459,6 +561,7 @@ private:
                 case 'n':
                 case 'N':
                     if (view_model_.deploy_state() != 0) {
+                        screen::reset_cable_action();
                         view_model_.set_deploy_state(0);
                     }
                     return true;
@@ -474,7 +577,23 @@ private:
             const int rows = eth ? screen::ethernet_stored_count()
                                  : screen::wifi_template_count();
             const bool ap_up = !eth && screen::network_ap_active();
+            // The join card is a read-only view: Q or Esc closes it, and
+            // nothing else may act on the list hidden behind it. Tab is not
+            // caught, so the page can still be left.
+            if (screen::network_join_card_open()) {
+                if (key == 'q' || key == 'Q' || key == LV_KEY_ESC) {
+                    screen::toggle_network_join_card(view_model_);
+                    return true;
+                }
+                if (key != LV_KEY_NEXT && key != '\t') {
+                    return true;
+                }
+            }
             switch (key) {
+                case 'q':
+                case 'Q':
+                    screen::toggle_network_join_card(view_model_);
+                    return true;
                 case 'e':
                 case 'E':
                     if (view_model_.deploy_state() == 0) {
@@ -604,6 +723,9 @@ private:
         // once the screen is idle does it mean "go back".
         if (view_model_.current_page() != model::AppPage::Status &&
             key == LV_KEY_ESC && !long_pressed && view_model_.deploy_state() != 0) {
+            if (view_model_.current_page() == model::AppPage::Cable) {
+                screen::reset_cable_action();
+            }
             view_model_.set_deploy_state(0);
             return true;
         }
@@ -660,16 +782,6 @@ private:
         exit_armed_ = false;
     }
 
-public:
-    // Feed a key through exactly the path a real keypress takes. Used by
-    // P4WNP1_KEYS so the screenshot tooling exercises the key handler rather
-    // than setting the state it would have produced -- a capture that bypasses
-    // the handler proves the drawing and nothing about the wiring.
-    bool inject_key(uint32_t key) {
-        return handle_key(key, false);
-    }
-
-private:
     static bool global_key_listener(uint32_t key,
                                     const char*,
                                     bool long_pressed,
@@ -689,12 +801,25 @@ private:
     std::unique_ptr<view::widgets::Toast> toast_;
     std::unique_ptr<view::widgets::HelpPopup> help_popup_;
     std::unique_ptr<view::widgets::Onboarding> onboarding_;
+    std::unique_ptr<view::widgets::EngineSetup> engine_setup_;
     uint32_t exit_key_pressed_{0};
     bool exit_armed_{false};
 };
 
 #if !USE_DESKTOP
+// lv_delay_ms() with no delay callback BUSY-WAITS (lv_tick.c in LVGL 9.5),
+// and on the device nothing set one -- only the SDL simulator does, inside
+// LVGL's SDL driver. So the main loop's 5 ms "sleep" spun one of the CM0's
+// cores at 100% for as long as the panel was open.
+void sleep_ms(uint32_t ms) {
+    if (ms > 0) {
+        usleep(static_cast<useconds_t>(ms) * 1000U);
+    }
+}
+
 lv_display_t* init_device_display() {
+    lv_delay_set_cb(sleep_ms);
+
 #if APP_USE_DRM
     auto* display = lv_linux_drm_create();
     if (!display) {
@@ -755,6 +880,9 @@ int Application::run() {
         LOG_INFO("loaded config: {} (dark_mode={})",
                  loaded_config_path,
                  config.dark_mode ? "yes" : "no");
+        if (!config_error.empty()) {
+            LOG_WARN("config {}: {}", loaded_config_path, config_error);
+        }
 
         // P4WNP1_PAGE=status|cable|payloads|loadouts|jobs|system: open
         // straight to a page. Used with P4WNP1_SHOT to capture each screen
@@ -850,10 +978,15 @@ int Application::run() {
     shortcuts.set_onboarding_finish([user_config_path](bool acknowledged) {
         ApplicationConfig cfg;
         std::string error;
-        load_application_config(user_config_path, cfg, error);
-        cfg.setup_shown = true;
-        if (!save_application_config(user_config_path, cfg, error)) {
-            LOG_WARN("failed to persist setup_shown to {}: {}", user_config_path, error);
+        if (!load_config_for_update(user_config_path, cfg, error)) {
+            LOG_WARN("not saving setup_shown: {} could not be read ({})",
+                     user_config_path, error);
+        }
+        else {
+            cfg.setup_shown = true;
+            if (!save_application_config(user_config_path, cfg, error)) {
+                LOG_WARN("failed to persist setup_shown to {}: {}", user_config_path, error);
+            }
         }
         if (acknowledged) {
             std::string ack_error;
@@ -862,7 +995,33 @@ int Application::run() {
             }
         }
     });
-    if (!config.setup_shown) {
+    // Also whenever an admin password is waiting to be seen: skipped, or the
+    // tour finished before the handoff landed. setup_shown alone hid it for
+    // good, and the creds were then readable nowhere in the panel.
+    const bool tour_due = !config.setup_shown || service::pending_firstrun_creds();
+    // The engine ships inside this package (the store installs one package
+    // and refuses root services); when it is not installed, or is older than
+    // the one inside, the installer comes first and the tour after it.
+    const service::engine::Bundle engine_bundle = service::engine::read_bundle();
+    const service::engine::Need engine_need =
+        service::engine::need(engine_bundle, service::engine::installed_version());
+    if (engine_need != service::engine::Need::None) {
+        LOG_INFO("engine setup: the bundled engine {} is {}", engine_bundle.version,
+                 engine_need == service::engine::Need::Update ? "newer than the installed one"
+                                                              : "not installed");
+        shortcuts.set_engine_setup_close([&shortcuts, engine_need, tour_due](bool installed) {
+            // A fresh install made a new admin password: always the tour.
+            // An update, or "Not now" on an update: the tour only if it was
+            // due anyway. "Not now" on a first install: nothing to tour yet.
+            if ((installed && engine_need == service::engine::Need::Install) ||
+                (engine_need == service::engine::Need::Update && tour_due) ||
+                service::pending_firstrun_creds()) {
+                shortcuts.show_onboarding();
+            }
+        });
+        shortcuts.show_engine_setup(engine_bundle, engine_need);
+    }
+    else if (tour_due) {
         LOG_INFO("first run: showing the setup walkthrough");
         shortcuts.show_onboarding();
     }
@@ -873,6 +1032,12 @@ int Application::run() {
                                                         &dark_mode_persistence);
 
     bool running = true;
+    {
+        struct sigaction sa {};
+        sa.sa_handler = on_terminate;
+        sigemptyset(&sa.sa_mask);
+        sigaction(SIGTERM, &sa, nullptr);
+    }
     auto* quit_observer = lv_subject_add_observer(view_model.quit_requested_subject(),
                                                   quit_requested_observer,
                                                   &running);
@@ -940,6 +1105,7 @@ int Application::run() {
                 else if (name == "space")  code = ' ';
                 else if (name == "del")    code = LV_KEY_DEL;
                 else if (name == "tab")    code = '\t';
+                else if (name == "help")   code = platform::kKeyHelp;
                 else if (name.size() == 1) code = static_cast<uint32_t>(name[0]);
                 if (code != 0) {
                     replay_keys.push_back(code);
@@ -956,7 +1122,22 @@ int Application::run() {
         LOG_INFO("key replay: {} keys queued", replay_keys.size());
     }
     std::size_t replayed = 0;
-    int replay_at_ms = 450;  // after the first screen has fetched and drawn
+    int replay_at_ms = 450;
+
+    // The web console's Panel page: this screen and this keyboard, through the
+    // engine, behind its login. Keys go through the same handler as the board.
+    //
+    // A remote key is a full press and release through the same router as
+    // the board's (it used to call the handler with the press alone, so a
+    // remote Esc on Status left "Hold ESC to exit" up and the exit armed, and
+    // 5-8 never reached the nav fallback). No lv_refr_now per key: the
+    // mirror's frame is an lv_snapshot of the object tree, which lays itself
+    // out, and pump() already waits one lv_timer_handler pass after keys
+    // before it captures. A forced full redraw per key made a 16-key burst
+    // cost 16 redraws on the CM0.
+    platform::mirror::start(
+        [](uint32_t key) { platform::inject_key_tap(key); },
+        [&shortcuts] { return shortcuts.showing_secret(); });  // after the first screen has fetched and drawn
 
     // P4WNP1_SHOT=<ms>: let the UI settle, capture one frame, exit. This is how
     // the store screenshots in app-builder.json get made, and how a screen can
@@ -969,21 +1150,30 @@ int Application::run() {
         }
         LOG_INFO("screenshot mode: capturing after {} ms", shot_after_ms);
     }
+    // Measured, not counted: the loop no longer sleeps a fixed 5 ms.
+    const uint32_t started_at = lv_tick_get();
     int elapsed_ms = 0;
 
-    while (running
+    while (running && !g_terminate
 #if USE_DESKTOP
            && simulator_frame.process_events()
 #endif
     ) {
-        lv_timer_handler();
-        lv_delay_ms(5);
+        const uint32_t until_next = lv_timer_handler();
+        platform::mirror::pump();
+        // Sleep until LVGL next has work, capped at 5 ms so the mirror's
+        // queue and the key poll stay responsive. LV_NO_TIMER_READY is
+        // 0xFFFFFFFF, which the cap absorbs.
+        lv_delay_ms(until_next < 5 ? until_next : 5);
 
-        elapsed_ms += 5;
+        elapsed_ms = static_cast<int>(lv_tick_elaps(started_at));
 
         if (replayed < replay_keys.size() && elapsed_ms >= replay_at_ms) {
+            // Through exactly the path a real keypress takes -- press, release
+            // and the nav-button fallback -- so the screenshot tooling
+            // exercises the wiring and not just the drawing.
             const uint32_t key = replay_keys[replayed++];
-            shortcuts.inject_key(key);
+            platform::inject_key_tap(key);
             lv_refr_now(nullptr);
             // Space the keys out so each one's render, and any RPC it makes,
             // completes before the next arrives.
@@ -1003,6 +1193,8 @@ int Application::run() {
             }
         }
     }
+
+    platform::mirror::stop();
 
     if (quit_observer) {
         lv_observer_remove(quit_observer);

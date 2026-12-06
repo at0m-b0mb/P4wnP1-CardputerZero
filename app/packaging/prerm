@@ -12,23 +12,35 @@ set -e
 
 case "$1" in
     remove|deconfigure|upgrade)
-        # Stop and disable the token/creds handoff unit. Left enabled it would
-        # keep trying to mirror a token for a panel that is going away.
-        if [ -d /run/systemd/system ]; then
-            systemctl disable --now p4wnp1_panel-handoff.path >/dev/null 2>&1 || true
-            systemctl stop p4wnp1_panel-sharehotspot.service >/dev/null 2>&1 || true
-
-            # Tear down the user-session auto-start gate and the panel itself.
+        # Auto-start would launch a panel that is going away. The unit itself
+        # belongs to the engine package, so it is only disabled here, on a real
+        # removal; an upgrade's postinst would just enable it again. The
+        # handoff and the hotspot belong to the engine and are left alone.
+        if [ "$1" != upgrade ] && [ -d /run/systemd/system ]; then
             systemctl --global disable p4wnp1_panel-gate.timer >/dev/null 2>&1 || true
+            # Every logged-in user: stop the gate and the running panel. Done
+            # BEFORE networking is handed back below, so no panel is left
+            # running to re-arm custody on its next deploy after the restore.
+            #
+            # This used `su - "#<uid>"`, which su does not accept (that is
+            # sudo's syntax), so it failed silently and stopped nothing. The
+            # same runuser loop as postinst.
             for uid_dir in /run/user/*; do
                 uid="$(basename "$uid_dir")"
-                if [ "$uid" -ge 1000 ] 2>/dev/null; then
-                    su - "#${uid}" -c '
-                        export XDG_RUNTIME_DIR="/run/user/'"$uid"'"
-                        systemctl --user stop p4wnp1_panel.service 2>/dev/null
-                        systemctl --user disable --now p4wnp1_panel-gate.timer 2>/dev/null
-                    ' 2>/dev/null || true
-                fi
+                [ "$uid" -ge 1000 ] 2>/dev/null || continue
+                user="$(getent passwd "$uid" | cut -d: -f1)"
+                [ -n "$user" ] || continue
+                # The service only covers a panel that auto-start opened. One
+                # opened from the launcher is a plain child of the launcher,
+                # so it kept running, on a deleted binary, after the package
+                # was gone (and after the panel's own Uninstall, which
+                # promises the app closes). pkill as the user reaches only
+                # their own processes; -x matches the program name exactly.
+                runuser -u "$user" -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+                    sh -c 'systemctl --user stop p4wnp1_panel-gate.timer
+                           systemctl --user stop p4wnp1_panel.service
+                           pkill -TERM -x p4wnp1_panel' \
+                    >/dev/null 2>&1 || true
             done
         fi
         if [ -x /usr/bin/p4wnp1_panel ]; then

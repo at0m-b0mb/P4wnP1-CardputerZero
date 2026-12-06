@@ -40,6 +40,12 @@ bool is_dotted_quad(const std::string& v, std::size_t dots[3]) {
     return found == 3 && !v.empty() && v.back() != '.' && v.front() != '.';
 }
 
+// The engine's WiFiStateMode names (proto/grpc.proto), which the snapshot
+// puts in front of the SSID. They describe the radio, not a network.
+bool is_wifi_mode(const std::string& v) {
+    return v == "STA_NOT_CONNECTED" || v == "AP_UP" || v == "STA_CONNECTED";
+}
+
 } // namespace
 
 void set_redaction(bool on) {
@@ -70,13 +76,20 @@ std::string redact_wifi(const std::string& value) {
     if (is_vocabulary(value)) {
         return value;
     }
-    // The snapshot stores "mode ssid" with a single space, and the mode is
-    // worth keeping. A value with no space is an SSID on its own.
-    const std::size_t space = value.find(' ');
-    if (space == std::string::npos) {
-        return "<ssid>";
+    // The snapshot stores "MODE ssid" with a single space, and the mode is
+    // worth keeping. A bare mode -- "STA_NOT_CONNECTED", which is what an
+    // unjoined radio reports -- is not a network name and passes through; it
+    // used to come out as "<ssid>", which then read as "joined to something".
+    // Anything that does not START with a known mode is all SSID, spaces
+    // included: an SSID like "Home Net" must not leak its first word.
+    if (is_wifi_mode(value)) {
+        return value;
     }
-    return value.substr(0, space) + " <ssid>";
+    const std::size_t space = value.find(' ');
+    if (space != std::string::npos && is_wifi_mode(value.substr(0, space))) {
+        return value.substr(0, space) + " <ssid>";
+    }
+    return "<ssid>";
 }
 
 std::string redact_name(const std::string& value, int index) {
@@ -96,6 +109,14 @@ std::string display_wifi(const std::string& value) {
 
 std::string display_name(const std::string& value, int index) {
     return redaction_enabled() ? redact_name(value, index) : value;
+}
+
+std::string display_ssid(const std::string& value) {
+    return redaction_enabled() && !value.empty() ? "<ssid>" : value;
+}
+
+std::string display_secret(const std::string& value) {
+    return redaction_enabled() && !value.empty() ? "<password>" : value;
 }
 
 std::string describe_wifi(const std::string& value) {

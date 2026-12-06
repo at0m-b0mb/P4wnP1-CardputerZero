@@ -1,46 +1,73 @@
 #!/bin/sh
-# Enable the token + first-run credential handoff.
+# Wire the panel up to the units the engine package provides.
 #
-# The path unit watches the engine's token and fires the oneshot that mirrors it
-# to the panel user (the durable fix for "No service" after a reboot) and hands
-# the first-boot credentials down for the setup walkthrough. enable --now starts
-# it immediately; because the path unit triggers its service once at start when
-# the token already exists, a token present at install time is synced right away.
+# This package runs nothing as root: the CardputerZero store rejects packages
+# that ship root system units. The token/creds handoff, the sharing hotspot and
+# the auto-start user units all ship in p4wnp1-aloa (the engine). This script
+# only enables them when they are there, because the two packages can be
+# installed or upgraded in either order. The engine's own postinst does the same
+# when it arrives second.
+#
+# An upgrade from 0.8.0 needs this even when the engine is already current: the
+# 0.8.0 prerm disables the handoff path and the gate timer on its way out.
 #
 # Never fail the install over this: a device whose handoff did not enable still
-# runs the panel, and the next boot enables and fires it anyway.
+# runs the panel, and the next boot fires it anyway.
 set -e
+
+if command -v dpkg-maintscript-helper >/dev/null 2>&1; then
+    dpkg-maintscript-helper rm_conffile /etc/p4wnp1_panel/sharehotspot.conf 0.9.0~ -- "$@"
+fi
 
 case "$1" in
   configure)
+    # 0.8.0 wrote the hotspot passphrase into that conffile, which shipped 0644,
+    # so rm_conffile keeps it as a modified .dpkg-bak. It is the admin's copy to
+    # delete, but it must not stay world-readable.
+    OLD_HOTSPOT_BAK=/etc/p4wnp1_panel/sharehotspot.conf.dpkg-bak
+    [ -f "$OLD_HOTSPOT_BAK" ] && chmod 0600 "$OLD_HOTSPOT_BAK" || true
+
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload || true
-        systemctl enable --now p4wnp1_panel-handoff.path >/dev/null 2>&1 || true
+        if [ -f /usr/lib/systemd/system/p4wnp1_panel-handoff.path ]; then
+            systemctl enable --now p4wnp1_panel-handoff.path >/dev/null 2>&1 || true
+        fi
 
-        # Enable the auto-start gate for every human user with a login session.
-        # The gate watches /run/p4wnp1/local.token and starts the panel (which
-        # yields the framebuffer from APPLaunch) when the engine is running.
-        # --global puts the symlink in /etc so it applies to all users, not just
-        # whoever ran the install.
-        systemctl --global enable p4wnp1_panel-gate.timer >/dev/null 2>&1 || true
+        # Auto-start the panel at login. --global puts the symlink in /etc so
+        # it applies to every user, not just whoever ran the install.
+        if [ -f /usr/lib/systemd/user/p4wnp1_panel-gate.timer ]; then
+            systemctl --global enable p4wnp1_panel-gate.timer >/dev/null 2>&1 || true
 
-        # If a user session is already running, reload and kick the gate now so
-        # the panel comes up without a reboot.
-        for uid_dir in /run/user/*; do
-            uid="$(basename "$uid_dir")"
-            if [ "$uid" -ge 1000 ] 2>/dev/null; then
-                su - "#${uid}" -c '
-                    export XDG_RUNTIME_DIR="/run/user/'"$uid"'"
-                    systemctl --user daemon-reload 2>/dev/null
-                    systemctl --user enable --now p4wnp1_panel-gate.timer 2>/dev/null
-                ' 2>/dev/null || true
-            fi
-        done
+            # Every logged-in user: reload, make sure the gate is running, and
+            # RESTART a panel that is already open, so it runs the binary this
+            # package just installed. Without the restart an upgrade left the
+            # OLD build on screen until the next reboot -- found on a device on
+            # 2026-12-06, where the panel had been started five seconds before
+            # dpkg replaced /usr/bin/p4wnp1_panel and every fix in the upgrade
+            # looked like it had not worked. `try-restart` only touches a panel
+            # that is running; `start` on the timer respects a user's mask
+            # (System > Auto-start off).
+            #
+            # This used `su - "#<uid>"`, which su does not accept (that is
+            # sudo's syntax), so it failed silently and did nothing at all.
+            for uid_dir in /run/user/*; do
+                uid="$(basename "$uid_dir")"
+                [ "$uid" -ge 1000 ] 2>/dev/null || continue
+                user="$(getent passwd "$uid" | cut -d: -f1)"
+                [ -n "$user" ] || continue
+                runuser -u "$user" -- env XDG_RUNTIME_DIR="/run/user/$uid" \
+                    sh -c 'systemctl --user daemon-reload
+                           systemctl --user start p4wnp1_panel-gate.timer
+                           systemctl --user try-restart p4wnp1_panel.service' \
+                    >/dev/null 2>&1 || true
+            done
+        fi
     fi
-
-    # Pick up the drop-in that keeps NetworkManager off uap0 (the sharing AP).
-    # A reload, not a restart: a restart would drop the wlan0 uplink.
-    nmcli general reload conf >/dev/null 2>&1 || true
+    # Say it at install, too: an app that opens itself at every boot should
+    # never be a surprise. Turning it off is a per-user mask, so an upgrade's
+    # --global enable above does not undo the owner's choice.
+    echo "p4wnp1-panel: P4wnP1 opens by itself each time the device starts."
+    echo "              To stop that: P4wnP1 > System > Auto-start."
     ;;
 esac
 

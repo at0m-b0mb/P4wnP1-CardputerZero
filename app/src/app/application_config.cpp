@@ -8,6 +8,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
+#include <fcntl.h>
+#include <unistd.h>
 #include <filesystem>
 #include <fstream>
 #include <utility>
@@ -90,17 +93,21 @@ bool load_application_config(const std::string& path,
             continue;
         }
 
+        // A value we cannot read is SKIPPED, keeping that key's default, and
+        // the rest of the file is still read. Stopping at it (as this did)
+        // left every later key at its default, and the next save wrote those
+        // defaults back: "dark_mode=on" above setup_shown=yes brought the
+        // first-run walkthrough back and lost network_mode. `error` names
+        // the skipped line for the log; the load itself still succeeds.
         const auto key = lowercase(trim(line.substr(0, separator)));
         if (section == "application" && key == "dark_mode") {
             if (!parse_bool(line.substr(separator + 1), config.dark_mode)) {
-                error = "invalid dark_mode value at line " + std::to_string(line_number);
-                return false;
+                error = "ignored invalid dark_mode value at line " + std::to_string(line_number);
             }
         }
         else if (section == "application" && key == "setup_shown") {
             if (!parse_bool(line.substr(separator + 1), config.setup_shown)) {
-                error = "invalid setup_shown value at line " + std::to_string(line_number);
-                return false;
+                error = "ignored invalid setup_shown value at line " + std::to_string(line_number);
             }
         }
         else if (section == "application" && key == "network_mode") {
@@ -216,17 +223,50 @@ bool save_application_config(const std::string& path,
         append_unwritten(updated);
     }
 
-    std::ofstream output(path, std::ios::trunc);
-    if (!output) {
+    // Written beside the real file, flushed to disk, then renamed over it.
+    // Truncating in place meant a power cut mid-write -- this is a handheld
+    // that gets unplugged -- left an empty config, and with it the first-run
+    // walkthrough and its one-time password handling all over again.
+    std::string text;
+    for (const auto& updated_line : updated) {
+        text += updated_line;
+        text += '\n';
+    }
+    const std::string temp_path = path + ".tmp";
+    const int fd = ::open(temp_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    if (fd < 0) {
         error = "could not open file for writing";
         return false;
     }
-    for (const auto& updated_line : updated) {
-        output << updated_line << '\n';
+    std::size_t done = 0;
+    while (done < text.size()) {
+        const ssize_t n = ::write(fd, text.data() + done, text.size() - done);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            ::close(fd);
+            ::unlink(temp_path.c_str());
+            error = "failed while writing file";
+            return false;
+        }
+        done += static_cast<std::size_t>(n);
     }
-    if (!output) {
+    if (::fsync(fd) != 0 || ::close(fd) != 0) {
+        ::unlink(temp_path.c_str());
         error = "failed while writing file";
         return false;
+    }
+    if (::rename(temp_path.c_str(), path.c_str()) != 0) {
+        ::unlink(temp_path.c_str());
+        error = "could not replace the config file";
+        return false;
+    }
+    // Best effort: make the rename itself durable.
+    const std::string dir = parent.empty() ? std::string(".") : parent.string();
+    if (const int dfd = ::open(dir.c_str(), O_RDONLY | O_CLOEXEC); dfd >= 0) {
+        ::fsync(dfd);
+        ::close(dfd);
     }
 
     return true;

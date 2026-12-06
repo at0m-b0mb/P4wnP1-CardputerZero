@@ -12,13 +12,21 @@ name="$(basename "$scenario" .txt)"
 out="out/$name-$(date +%H%M%S)"
 mkdir -p "$out"
 
-./remote.exp sudo "rm -rf /tmp/p4e2e" >/dev/null  # root-owned frames from the last run
-./remote.exp ssh "mkdir -p /tmp/p4e2e" >/dev/null
-./remote.exp push inject.py launcher_p4wnp1_selected.raw lock_screen.raw lock_screen_enter.raw "$scenario" /tmp/p4e2e/ >/dev/null
-./remote.exp sudo "python3 /tmp/p4e2e/inject.py /tmp/p4e2e/$(basename "$scenario") /tmp/p4e2e/out" \
+# A fresh private directory per run, made by the device account. This was a
+# fixed /tmp/p4e2e: removed by root, re-made by the account, then the script in
+# it run by root -- so any other local user could create or swap that path in
+# between and have root run their python. mktemp -d makes it 0700 and new.
+dir="$(./remote.exp ssh "mktemp -d /tmp/p4e2e.XXXXXXXX" | tr -d '\r' \
+       | grep -oE '/tmp/p4e2e\.[A-Za-z0-9]{8}' | tail -1)"
+[ -n "$dir" ] || { echo "could not make a private directory on the device" >&2; exit 1; }
+./remote.exp push inject.py launcher_p4wnp1_selected.raw lock_screen.raw lock_screen_enter.raw "$scenario" "$dir/" >/dev/null
+# -I: root's python takes no PYTHON* variables, no user site and no modules
+# from the script's directory.
+./remote.exp sudo "python3 -I $dir/inject.py $dir/$(basename "$scenario") $dir/out" \
   | tr -d '\r' | grep -v -E '^sudo-pw:|unable to resolve host|^\s*$'
 status=${PIPESTATUS[0]}
-./remote.exp pull "/tmp/p4e2e/out/*" "$out/" >/dev/null
+./remote.exp pull "$dir/out/*" "$out/" >/dev/null
+./remote.exp sudo "rm -rf -- $dir" >/dev/null  # root-owned frames
 for raw in "$out"/*.raw; do
   [ -e "$raw" ] && python3 -I fb2png.py "$raw" "${raw%.raw}.png" >/dev/null && rm "$raw"
 done

@@ -40,15 +40,45 @@ so there is something on screen other than *No service*.
 
 ## Install
 
-Take the package from [the latest release](https://github.com/at0m-b0mb/P4wnP1-CardputerZero/releases/latest):
+**From the CardputerZero store:** install **P4wnP1** and open it. The engine travels inside the
+store package, so the first launch shows one setup screen instead of an error: every package
+the engine needs (which are already on the device, which will be added), then your password,
+then a progress bar while it installs. Nothing is installed without that Enter and that
+password; the password goes once to `sudo` and is never saved. It needs Wi-Fi only if a
+dependency is missing. The log is at `/var/log/p4wnp1_panel-engine-install.log`.
+
+**From this repository's releases:** take the package from
+[the latest release](https://github.com/at0m-b0mb/P4wnP1-CardputerZero/releases/latest). It is
+the same store package, so the setup screen does the rest:
 
 ```bash
-sudo apt install ./P4wnP1_0.8.0_rev1_arm64.deb
+sudo apt install ./P4wnP1_0.9.1_rev1_arm64.deb
 ```
 
+Or install the engine yourself first, from the
+[engine's release](https://github.com/at0m-b0mb/P4wnP1_aloa/releases/latest), and the setup
+screen never appears:
+
+```bash
+sudo apt install ./p4wnp1-aloa_0.9.1_arm64.deb ./P4wnP1_0.9.1_rev1_arm64.deb
+```
+
+Upgrading from panel 0.8.0 or earlier, install both together like this: apt orders them. With
+plain `dpkg -i`, list the panel first, because the engine refuses to unpack beside an older
+panel whose files it is taking over.
+
+Two packages, even when one carries the other: `p4wnp1-aloa` is the engine and everything that
+runs as root (the token and first-run handoff, the internet-sharing hotspot, auto-start), and
+`p4wnp1-panel` is the screen, which runs as your normal user. Its only privileged part is
+`/usr/lib/p4wnp1_panel/install-engine`, which runs through `sudo` with your password and
+installs nothing but the engine file shipped beside it, after checking its SHA-256. That split
+is what lets the panel go through the CardputerZero app store, which refuses packages that ship
+root services.
+
 It appears in APPLaunch as **P4wnP1**. `apt remove` leaves the device as it was found; `apt
-purge` additionally removes `/etc/p4wnp1_panel.conf`. First-run setup walks through token
-handoff and Wi-Fi credentials so the device is usable immediately after install.
+purge` additionally removes `/etc/p4wnp1_panel.conf`. System > Uninstall P4wnP1 removes both
+packages. First-run setup walks through the USB switch, token handoff and Wi-Fi credentials so
+the device is usable immediately after install.
 
 ## Connect it to a computer
 

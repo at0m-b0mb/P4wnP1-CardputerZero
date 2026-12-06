@@ -26,9 +26,9 @@ std::string page_title(model::AppPage page) {
         case model::AppPage::Payloads:  return "Payloads  3/8";
         case model::AppPage::Loadouts:  return "Loadouts  4/8";
         case model::AppPage::Jobs:      return "Jobs  5/8";
-        case model::AppPage::System:    return "System  6/8";
-        case model::AppPage::Network:   return "Network  7/8";
-        case model::AppPage::Bluetooth: return "Bluetooth  8/8";
+        case model::AppPage::Network:   return "Network  6/8";
+        case model::AppPage::Bluetooth: return "Bluetooth  7/8";
+        case model::AppPage::System:    return "System  8/8";
     }
     return "P4wnP1";
 }
@@ -222,6 +222,10 @@ void BaseViewModel::toggle_selected_gadget(int bit_count) {
         return;
     }
     gadget_mask_subject_.set(gadget_mask_subject_.value() ^ (1 << cursor));
+}
+
+void BaseViewModel::set_gadget_mask(int32_t mask) {
+    gadget_mask_subject_.set(mask);
 }
 
 int32_t BaseViewModel::gadget_mask() const {

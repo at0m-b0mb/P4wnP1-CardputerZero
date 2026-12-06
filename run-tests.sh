@@ -42,6 +42,10 @@ clang++ -std=c++17 -Wall -Wextra -I"$JSON" \
   src/service/catalog.cpp tests/test_catalog.cpp -o "$OUT/catalog"
 run "stored items and jobs" "$OUT/catalog"
 
+clang++ -std=c++17 -Wall -Wextra \
+  src/service/engine_installer.cpp tests/test_engine_setup.cpp -o "$OUT/enginesetup"
+run "engine installer" "$OUT/enginesetup"
+
 clang++ -std=c++17 -Wall -Wextra tests/test_keymap.cpp -o "$OUT/keymap"
 run "keyboard map" "$OUT/keymap"
 
@@ -69,10 +73,29 @@ clang++ -std=c++17 -Wall -Wextra -I"$JSON" \
   -lcurl -o "$OUT/rpc"
 printf 'test-token-not-a-real-credential' > "$OUT/good.token"
 printf 'wrong-token' > "$OUT/bad.token"
-python3 tests/fake_service.py 8099 >/dev/null 2>&1 & FAKE=$!
-for _ in $(seq 1 40); do curl -s -o /dev/null http://127.0.0.1:8099/api/v1/rpc && break; done
-run "rpc against the fake service" "$OUT/rpc" http://127.0.0.1:8099 "$OUT/good.token" "$OUT/bad.token"
-kill $FAKE 2>/dev/null
+# Something already answering on 8099 would be tested in the fake's place --
+# a stale fake from an earlier run, or anything else -- and pass or fail for
+# reasons that have nothing to do with this tree. Refuse instead.
+if curl -s -o /dev/null --max-time 2 http://127.0.0.1:8099/; then
+  printf '\n=== rpc against the fake service ===\nport 8099 is already in use; stop whatever holds it and re-run\n'
+  fail=1
+else
+  python3 tests/fake_service.py 8099 >/dev/null 2>&1 & FAKE=$!
+  # Up to 10 s for it to listen. The loop had no sleep, so on a slow start it
+  # spent its 40 tries in a few milliseconds and the suite ran against nothing.
+  ready=0
+  for _ in $(seq 1 100); do
+    if curl -s -o /dev/null --max-time 1 http://127.0.0.1:8099/api/v1/rpc; then ready=1; break; fi
+    sleep 0.1
+  done
+  if [ $ready -eq 1 ]; then
+    run "rpc against the fake service" "$OUT/rpc" http://127.0.0.1:8099 "$OUT/good.token" "$OUT/bad.token"
+  else
+    printf '\n=== rpc against the fake service ===\nthe fake service never started listening on 8099\n'
+    fail=1
+  fi
+  kill $FAKE 2>/dev/null
+fi
 
 printf '\n%s\n' "$([ $fail -eq 0 ] && echo 'ALL SUITES PASS' || echo 'SUITE FAILURES')"
 exit $fail

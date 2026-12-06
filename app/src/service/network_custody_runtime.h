@@ -70,6 +70,10 @@ struct Outcome {
     std::string error;               // empty when ok
     bool needs_root = false;         // the common, nameable failure
     bool unsupported = false;        // no systemd here at all
+    // The step that failed, or Nothing when the plan was never started (the
+    // probe could not be read, or the plan was refused). Which step failed
+    // decides what state networking was left in, so the screen can say so.
+    Step failed_step = Step::Nothing;
 };
 
 // What a look at the machine told us.
@@ -77,9 +81,12 @@ struct Outcome {
 // `nm_known` is the difference between "NetworkManager is not running" and
 // "I could not find out", and it has to be carried separately because the
 // pure Observed has nowhere to put it. Collapsing the two is not a cosmetic
-// loss: a failed probe that reads as "not running" produces a plan that
-// writes the borrow marker and skips the stop, so the panel records that it
-// took networking while taking nothing at all.
+// loss. A failed probe read as "not running" plans nothing on arm -- no
+// record and no stop -- so a NetworkManager that IS running is silently left
+// to fight the gadget for usbeth, and the deploy reports nothing went wrong.
+// (Before the planner stopped writing a marker it would not act on, the same
+// misreading also recorded a borrow that was never made.) reconcile_now
+// therefore refuses outright when the probe is unknown, and says why.
 struct Reading {
     Observed observed;
     bool nm_known = false;
@@ -102,5 +109,12 @@ Outcome apply(const Effects& fx, const Plan& plan);
 // recorded the debt first -- the exact state that leaves a device with no
 // networking and nothing on disk saying why.
 Outcome reconcile_now(const Effects& fx, bool want_armed);
+
+// One short line for the screen about what custody did alongside a deploy,
+// or "" when it did nothing worth mentioning. Chosen by the direction and,
+// on failure, by the step that failed: a failed START leaves NetworkManager
+// DOWN, and saying "Wi-Fi left running" then (as the Cable page did for
+// every failure) told the operator the opposite of the truth.
+std::string custody_note(bool want_armed, const Outcome& outcome);
 
 } // namespace service::netcustody

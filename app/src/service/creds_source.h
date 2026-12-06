@@ -56,10 +56,20 @@ FirstRunCreds read_firstrun_creds(const std::string& path = default_firstrun_cre
 // Parse creds from already-loaded text. Exposed for testing without a file.
 FirstRunCreds parse_firstrun_creds(const std::string& text);
 
-// Acknowledge: drop the panel's own creds copy and write the ack marker that
-// tells the root helper to shred the root originals. Best-effort; returns false
-// only if the ack marker could not be written (the copy removal never fails the
-// call). `error`, when non-null, receives a human-readable reason.
+// Acknowledge: write the ack marker that tells the root helper to shred the
+// root originals AND the panel's own copy. The copy is left for the helper on
+// purpose: it shreds, an unlink here would not. Returns false if the marker
+// could not be written; `error`, when non-null, receives a human-readable
+// reason.
 bool acknowledge_firstrun(std::string* error = nullptr);
+
+// True once the marker is written and until the root helper has acted on it
+// (it removes the marker last).
+bool firstrun_acknowledged();
+
+// True while an admin password is waiting to be shown: the panel's copy exists,
+// carries web_pass, and has not been acknowledged. "Handed down and not yet
+// seen", whatever setup_shown says.
+bool pending_firstrun_creds(const std::string& path = default_firstrun_creds_path());
 
 } // namespace service

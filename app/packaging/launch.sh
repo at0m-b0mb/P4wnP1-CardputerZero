@@ -18,6 +18,17 @@ set -u
 PANEL=/usr/bin/p4wnp1_panel
 APPLAUNCH_UNIT=APPLaunch.service
 
+# Started FROM APPLaunch (its menu), we are a child in APPLaunch's own cgroup:
+# stopping the unit would kill us with it, and APPLaunch already pauses itself
+# and hands over the screen for an external app. Only the auto-start path (the
+# p4wnp1_panel user unit, its own cgroup) has to stop the launcher and bring it
+# back. This went unnoticed while the panel ran as root, where `systemctl
+# --user` reaches no session and both calls were silent no-ops.
+if grep -q "/${APPLAUNCH_UNIT}\$" /proc/$$/cgroup 2>/dev/null; then
+    "$PANEL" "$@"
+    exit $?
+fi
+
 stop_applaunch() {
     # Stop the systemd-managed APPLaunch service, which is the only clean way
     # to keep it down (it has Restart=always).

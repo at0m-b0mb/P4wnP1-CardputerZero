@@ -2,6 +2,8 @@
 #include "../src/service/creds_source.h"
 
 #include <cstdio>
+#include <cstdlib>
+#include <string>
 
 static int failures = 0;
 static void expect(bool ok, const char* what) {
@@ -54,6 +56,60 @@ int main() {
         // Wi-Fi-only handoff (no admin): still present, because the key matters.
         const auto c = parse_firstrun_creds("wifi_psk=justwifi\n");
         expect(c.present, "a wifi-only handoff is present");
+    }
+
+    {
+        // pending_firstrun_creds: the walkthrough comes back while an admin
+        // password is waiting to be seen, and only then. A wifi-only copy is
+        // not "pending": there is no one-time secret in it.
+        const std::string dir = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp");
+        // A marker path that does not exist, so a real acknowledgement in the
+        // developer's own $HOME cannot change the answers below.
+        setenv("P4WNP1_FIRSTRUN_ACK", (dir + "/p4wnp1-creds-test-no-ack").c_str(), 1);
+        const std::string with_pass = dir + "/p4wnp1-creds-test-pass";
+        const std::string wifi_only = dir + "/p4wnp1-creds-test-wifi";
+        std::FILE* f = std::fopen(with_pass.c_str(), "w");
+        std::fputs("web_user=admin\nweb_pass=s3cret\n", f);
+        std::fclose(f);
+        f = std::fopen(wifi_only.c_str(), "w");
+        std::fputs("wifi_psk=justwifi\n", f);
+        std::fclose(f);
+        expect(service::pending_firstrun_creds(with_pass), "a handed-down admin password is pending");
+        expect(!service::pending_firstrun_creds(wifi_only), "a wifi-only copy is not pending");
+        expect(!service::pending_firstrun_creds(dir + "/p4wnp1-creds-test-absent"),
+               "no copy (acknowledged, or never handed down) is not pending");
+        std::remove(with_pass.c_str());
+        std::remove(wifi_only.c_str());
+    }
+
+    {
+        // The acknowledgement writes the marker FIRST and leaves the per-user
+        // copy for the root helper, which shreds it (panel-handoff.sh). An
+        // unlink here used to leave the helper nothing to shred.
+        const std::string dir = std::string(std::getenv("TMPDIR") ? std::getenv("TMPDIR") : "/tmp");
+        const std::string copy = dir + "/p4wnp1-creds-test-ack-copy";
+        const std::string ack = dir + "/p4wnp1-creds-test-ack-marker";
+        std::remove(ack.c_str());
+        std::FILE* f = std::fopen(copy.c_str(), "w");
+        std::fputs("web_user=admin\nweb_pass=s3cret\n", f);
+        std::fclose(f);
+        setenv("P4WNP1_FIRSTRUN_CREDS", copy.c_str(), 1);
+        setenv("P4WNP1_FIRSTRUN_ACK", ack.c_str(), 1);
+
+        expect(service::pending_firstrun_creds(copy), "before the ack the password is pending");
+        std::string error;
+        expect(service::acknowledge_firstrun(&error), "the acknowledgement is written");
+        expect(service::firstrun_acknowledged(), "...and the marker is there");
+        std::FILE* still = std::fopen(copy.c_str(), "r");
+        expect(still != nullptr, "...while the copy is left for the helper to shred");
+        if (still) std::fclose(still);
+        expect(!service::pending_firstrun_creds(copy),
+               "an acknowledged password is not pending, even before the helper runs");
+
+        unsetenv("P4WNP1_FIRSTRUN_CREDS");
+        unsetenv("P4WNP1_FIRSTRUN_ACK");
+        std::remove(copy.c_str());
+        std::remove(ack.c_str());
     }
 
     std::printf("\n%s\n", failures ? "CREDS SOURCE FAILURES" : "ALL CREDS SOURCE CHECKS PASS");

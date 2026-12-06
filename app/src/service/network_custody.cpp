@@ -16,10 +16,16 @@ Plan reconcile(const Observed& o) {
         // the stop, the next run restores something that was never stopped,
         // which is harmless. Dying in the other order leaves NetworkManager
         // down with nothing on disk saying we did it, which is not.
-        if (!o.marker_present) {
-            plan.add(Step::WriteMarker);
-        }
+        //
+        // But only when a stop follows. With NetworkManager already down and
+        // nothing owed, someone else stopped it, and there is nothing to
+        // borrow. Writing the marker anyway recorded a debt the panel never
+        // ran up, and the next disarm "repaid" it by STARTING a
+        // NetworkManager the operator had deliberately stopped.
         if (o.nm_running) {
+            if (!o.marker_present) {
+                plan.add(Step::WriteMarker);
+            }
             plan.add(Step::StopNetworkManager);
         }
         return plan;

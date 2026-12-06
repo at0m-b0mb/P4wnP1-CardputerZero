@@ -1,0 +1,37 @@
+// Installed by p4wnp1-aloa. Lets a local administrator (the sudo group) start
+// and stop exactly two units, and START two more, and nothing else:
+//
+//   p4wnp1_panel-sharehotspot.service  the internet-sharing hotspot
+//   NetworkManager.service             borrowed while a USB network mode is armed,
+//                                      handed back on disarm
+//   p4wnp1_panel-sharehotspot-share.service      "Share internet" on / off.
+//   p4wnp1_panel-sharehotspot-localonly.service  Oneshots with a FIXED argument
+//                                      (share-hotspot sharing on|off): the panel
+//                                      picks one, it never passes data to root.
+//   p4wnp1_panel-uninstall.service     "Uninstall P4wnP1": purges both packages
+//                                      and the panel's per-user state. Fixed job,
+//                                      no input; start only.
+//
+// The on-device panel runs unprivileged, as the user APPLaunch runs as: a
+// systemd user service that is not attached to the active seat, so the default
+// "active local session" polkit grant never applies to it. Same shape as
+// APPLaunch's own 60-applaunch-updater.rules. Granting just these verbs on
+// just these units keeps the panel itself free of root, which the
+// CardputerZero store requires.
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        (action.lookup("unit") == "p4wnp1_panel-sharehotspot.service" ||
+         action.lookup("unit") == "NetworkManager.service") &&
+        (action.lookup("verb") == "start" || action.lookup("verb") == "stop") &&
+        subject.isInGroup("sudo")) {
+        return polkit.Result.YES;
+    }
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        (action.lookup("unit") == "p4wnp1_panel-sharehotspot-share.service" ||
+         action.lookup("unit") == "p4wnp1_panel-sharehotspot-localonly.service" ||
+         action.lookup("unit") == "p4wnp1_panel-uninstall.service") &&
+        action.lookup("verb") == "start" &&
+        subject.isInGroup("sudo")) {
+        return polkit.Result.YES;
+    }
+});

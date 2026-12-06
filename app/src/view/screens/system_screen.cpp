@@ -8,6 +8,9 @@
 
 #include "asset_manager.h"
 #include "bindings.h"
+#include "cable_screen.h"
+#include "onboarding.h"
+#include "reach.h"
 #include "rpc_client.h"
 #include "token_source.h"
 #include "theme.h"
@@ -18,6 +21,8 @@
 #include <cstring>
 #include <ctime>
 #include <string>
+
+#include <unistd.h>
 
 
 #ifndef P4WNP1_PANEL_VERSION
@@ -56,16 +61,17 @@ struct RowSpec {
 
 const RowSpec kRows[kSystemActionRows] = {
     {"Identify",     false},
-    {"DB Backup",    false},
+    {"Back up data", false},
     {"Auto-start",   false},
     {"Hotspot",      false},
+    {"Share internet", false},
     {"Boot default", false},
-    {"DB Restore",   true},
+    {"Restore data", true},
     {"Reboot",       true},
     {"Shut down",    true},
+    {"Uninstall P4wnP1", true},
 };
 
-constexpr int kGroupGap = 4;
 
 bool g_autostart_known = false;
 bool g_autostart_on    = false;
@@ -120,19 +126,117 @@ void probe_autostart() {
 
 bool g_hotspot_known = false;
 bool g_hotspot_on    = false;
+// "Share internet". Known only when the engine's share-hotspot prints a
+// `sharing=` line; an older engine has no such setting (and always shares).
+bool g_sharing_known = false;
+bool g_sharing_on    = true;
 
 bool g_boot_default_known = false;
 bool g_boot_default_on    = false;
 std::string g_startup_loadout;
+// The last NON-EMPTY startup loadout seen, kept apart from the live reading:
+// turning "Boot default" on clears the setting, and the probe that follows
+// used to overwrite the one name the toggle needed to turn it back off.
+std::string g_last_startup_loadout;
 
-constexpr const char* kShareHotspot = "/usr/libexec/p4wnp1_panel/share-hotspot";
-constexpr const char* kHotspotConf  = "/etc/p4wnp1_panel/sharehotspot.conf";
-constexpr const char* kHotspotUnit  = "p4wnp1_panel-sharehotspot.service";
+// The hotspot is the ENGINE package's (p4wnp1-aloa): the store will not take a
+// root unit in this one. The panel runs unprivileged, starts and stops the unit
+// through a polkit rule the engine ships, and reads state from `status`, which
+// needs no privilege.
+//
+// "Share internet" works the same way, with no new power: the engine ships two
+// oneshot units with the choice baked into each (share-hotspot sharing on /
+// off), and polkit lets the sudo group START them and nothing else. The panel
+// picks one; it never writes a file root reads. The script records the choice
+// in a root-owned flag and applies it to a running hotspot in place.
+constexpr const char* kHotspotUnit   = "p4wnp1_panel-sharehotspot.service";
+constexpr const char* kShareUnit     = "p4wnp1_panel-sharehotspot-share.service";
+constexpr const char* kLocalOnlyUnit = "p4wnp1_panel-sharehotspot-localonly.service";
+
+// "Uninstall P4wnP1": the engine ships a oneshot that purges both packages and
+// every user's panel state (uninstall.sh). Same shape as the units above: the
+// panel may START it and nothing else, and it takes no input. It asks twice,
+// because it cannot be undone: the second Y is the one that runs it.
+constexpr const char* kUninstallUnit = "p4wnp1_panel-uninstall.service";
+bool g_uninstall_sure = false;
+
+// After the start, the app has to notice the removal itself. It used to say
+// "This app closes when it is done" and then stay open: prerm only stopped the
+// copy auto-start had opened, never one opened from the launcher, so the panel
+// sat on a deleted binary until someone held Esc.
+//
+// The watch: once a second, has our own program file been deleted
+// (/proc/self/exe reads "... (deleted)")? That is dpkg removing the package,
+// so quit the normal way, back to the launcher. If the uninstaller's run unit
+// (uninstall.sh's UNIT) has ended and our file is still there, it gave up:
+// say so and give the screen back. A hard limit covers a run that hangs.
+constexpr const char* kUninstallRunUnit = "p4wnp1-uninstall-run.service";
+constexpr uint32_t kUninstallGiveUpMs = 5u * 60u * 1000u;
+lv_timer_t* g_uninstall_watch = nullptr;
+uint32_t g_uninstall_started = 0;
+
+bool own_binary_deleted() {
+    char path[512];
+    const ssize_t n = readlink("/proc/self/exe", path, sizeof(path) - 1);
+    if (n <= 0) return false;   // not Linux (the simulator): never fires
+    path[n] = '\0';
+    static constexpr char kDeleted[] = " (deleted)";
+    const size_t len = static_cast<size_t>(n);
+    const size_t tail = sizeof(kDeleted) - 1;
+    return len > tail && std::strcmp(path + len - tail, kDeleted) == 0;
+}
+
+// "active", "activating", "inactive", "failed"... A finished run unit is
+// --collect'ed, so it reads "inactive" whether it worked or not.
+std::string run_unit_state() {
+    std::string out;
+    const std::string cmd = std::string("systemctl is-active ") + kUninstallRunUnit + " 2>/dev/null";
+    if (FILE* pipe = popen(cmd.c_str(), "r")) {
+        char buf[64];
+        if (std::fgets(buf, sizeof(buf), pipe)) out = buf;
+        pclose(pipe);
+    }
+    while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
+    return out;
+}
+
+void stop_uninstall_watch() {
+    if (g_uninstall_watch) {
+        lv_timer_delete(g_uninstall_watch);
+        g_uninstall_watch = nullptr;
+    }
+}
+
+void uninstall_watch_tick(lv_timer_t* timer) {
+    auto* view_model = static_cast<viewmodel::BaseViewModel*>(lv_timer_get_user_data(timer));
+    if (own_binary_deleted()) {
+        stop_uninstall_watch();
+        view_model->request_quit();
+        return;
+    }
+    const uint32_t waited = lv_tick_elaps(g_uninstall_started);
+    // Give the run unit a few seconds to appear before reading it as ended.
+    const bool ended = waited >= 5000 && [] {
+        const std::string s = run_unit_state();
+        return s != "active" && s != "activating" && s != "reloading";
+    }();
+    if (ended || waited >= kUninstallGiveUpMs) {
+        stop_uninstall_watch();
+        g_going_down = false;
+        g_uninstall_sure = false;
+        g_message = "Uninstall did not finish. See /var/log/p4wnp1-uninstall.log";
+        view_model->set_deploy_state(4);
+    }
+}
 
 void probe_hotspot() {
+    // The helper's `status`, unprivileged. A missing `sharing=` line (an
+    // engine older than the setting) leaves that row without a toggle.
     g_hotspot_known = false;
     g_hotspot_on = false;
-    std::string status_cmd = std::string(kShareHotspot) + " status 2>/dev/null";
+    g_sharing_known = false;
+    g_sharing_on = true;
+    const std::string status_cmd = service::share_hotspot_status_cmd();
     FILE* pipe = popen(status_cmd.c_str(), "r");
     if (!pipe) return;
     char buf[256];
@@ -140,13 +244,41 @@ void probe_hotspot() {
         if (std::strncmp(buf, "active=", 7) == 0) {
             g_hotspot_known = true;
             g_hotspot_on = (std::strncmp(buf + 7, "yes", 3) == 0);
-            break;
+        }
+        else if (std::strncmp(buf, "sharing=", 8) == 0) {
+            g_sharing_known = true;
+            g_sharing_on = (std::strncmp(buf + 8, "no", 2) != 0);
         }
     }
     pclose(pipe);
 }
 
-std::string hotspot_failure_reason() {
+// `systemctl <verb> <unit>`, never prompting; returns what it printed (empty
+// on success), so a refusal can be told apart from a failure.
+std::string hotspot_systemctl(const char* verb, const char* unit = kHotspotUnit) {
+    std::string cmd = "systemctl --no-ask-password ";
+    cmd += verb;
+    cmd += " ";
+    cmd += unit;
+    cmd += " 2>&1";
+    std::string out;
+    if (FILE* pipe = popen(cmd.c_str(), "r")) {
+        char buf[256];
+        while (std::fgets(buf, sizeof(buf), pipe)) out += buf;
+        pclose(pipe);
+    }
+    return out;
+}
+
+// Why the hotspot did not change, from systemctl's answer first (refused or
+// missing) and then from the script's own last log line (it ran and gave up).
+std::string hotspot_failure_reason(const std::string& systemctl_out) {
+    if (systemctl_out.find("authentication required") != std::string::npos ||
+        systemctl_out.find("Access denied") != std::string::npos)
+        return "Not allowed. Update the P4wnP1 engine.";
+    if (systemctl_out.find("not found") != std::string::npos)
+        return "Hotspot needs the P4wnP1 engine package.";
+
     FILE* pipe = popen("journalctl -t p4wnp1-sharehotspot -n 1 -o cat --since -60s 2>/dev/null", "r");
     std::string last;
     if (pipe) {
@@ -158,32 +290,23 @@ std::string hotspot_failure_reason() {
         return "Another AP already holds the radio.";
     if (last.find("not connected") != std::string::npos)
         return "Join a Wi-Fi network first. Nothing to share.";
+    if (last.find("could not read the engine") != std::string::npos)
+        return "The P4wnP1 engine is not answering.";
+    if (last.find("shorter than 8") != std::string::npos)
+        return "The hotspot password is too short. Set one in the web console.";
     if (last.find("hostapd failed") != std::string::npos)
         return "The radio refused the hotspot.";
     return "Hotspot did not come up.";
 }
 
-bool is_safe_conf_value(const std::string& s) {
-    if (s.empty()) return false;
-    for (unsigned char c : s) {
-        if (c == '\'' || c == '"' || c == '\\' || c == '$' || c == '`' ||
-            c == '\n' || c == '\r' || c == 0) {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool write_hotspot_conf(const std::string& ssid, const std::string& psk) {
-    if (!is_safe_conf_value(ssid) || !is_safe_conf_value(psk)) return false;
-    FILE* f = std::fopen(kHotspotConf, "w");
-    if (!f) return false;
-    std::fprintf(f, "SSID=\"%s\"\n", ssid.c_str());
-    std::fprintf(f, "PSK=\"%s\"\n", psk.c_str());
-    std::fprintf(f, "DNS_SERVERS=\"1.1.1.1,8.8.8.8\"\n");
-    std::fprintf(f, "BACKSTOP_SECS=120\n");
-    std::fclose(f);
-    return true;
+// Why "Share internet" did not change. The setting units are new in engine
+// 0.9.1; on an older engine systemctl says the unit is not found.
+std::string sharing_failure_reason(const std::string& systemctl_out) {
+    if (systemctl_out.find("authentication required") != std::string::npos ||
+        systemctl_out.find("Access denied") != std::string::npos ||
+        systemctl_out.find("not found") != std::string::npos)
+        return "Update the P4wnP1 engine for this.";
+    return "Could not change sharing.";
 }
 
 void probe_boot(service::RpcClient& client) {
@@ -191,6 +314,9 @@ void probe_boot(service::RpcClient& client) {
     g_boot_default_known = boot.ok;
     g_boot_default_on = boot.ok && boot.items.empty();
     g_startup_loadout = boot.items.empty() ? std::string() : boot.items.front();
+    if (!g_startup_loadout.empty()) {
+        g_last_startup_loadout = g_startup_loadout;
+    }
 }
 
 std::string g_backup_name;
@@ -210,6 +336,7 @@ void activate_system_row(viewmodel::BaseViewModel& view_model) {
         row = 0;
     }
     g_pending = static_cast<SystemAction>(row);
+    g_uninstall_sure = false;
 
     if (g_pending == SystemAction::Identify) {
         // The CardputerZero has no user LED, so blink the screen instead:
@@ -261,19 +388,38 @@ void activate_system_row(viewmodel::BaseViewModel& view_model) {
         return;
     }
 
+    if (g_pending == SystemAction::Sharing) {
+        probe_hotspot();
+        if (!g_hotspot_known) {
+            g_message = "Hotspot needs the P4wnP1 engine package.";
+            view_model.set_deploy_state(4);
+            return;
+        }
+        if (!g_sharing_known) {
+            g_message = "Update the P4wnP1 engine for this.";
+            view_model.set_deploy_state(4);
+            return;
+        }
+        view_model.set_deploy_state(1);
+        return;
+    }
+
     if (g_pending == SystemAction::BootDefault) {
         service::RpcClient client(api_base(), token_path());
         client.set_timeout_ms(2000);
         service::ActionOutcome out;
         if (g_boot_default_on) {
-            if (g_startup_loadout.empty()) {
+            // Off again: back to the loadout that was set before.
+            if (g_last_startup_loadout.empty()) {
                 g_message = "No previous startup loadout to restore.";
                 view_model.set_deploy_state(4);
                 return;
             }
-            out = client.set_startup_loadout(g_startup_loadout);
+            out = client.set_startup_loadout(g_last_startup_loadout);
         } else {
-            out = client.set_startup_loadout("");
+            // On: clear the setting. set_startup_loadout("") was refused
+            // locally as "nothing selected", so this row could never turn on.
+            out = client.clear_startup_loadout();
         }
         probe_boot(client);
         g_message = out.ok
@@ -292,44 +438,46 @@ void confirm_system_action(viewmodel::BaseViewModel& view_model) {
 
     if (g_pending == SystemAction::Hotspot) {
         if (g_hotspot_on) {
-            std::string cmd = "systemctl stop ";
-            cmd += kHotspotUnit;
-            cmd += " >/dev/null 2>&1";
-            std::system(cmd.c_str());
+            const std::string out = hotspot_systemctl("stop");
             probe_hotspot();
-            // Stopping an inactive unit runs no ExecStop, so a hotspot brought up
-            // outside the unit would survive; tear it down directly.
-            if (g_hotspot_on) {
-                std::string down = std::string(kShareHotspot) + " down >/dev/null 2>&1";
-                std::system(down.c_str());
-                probe_hotspot();
+            g_message = !g_hotspot_on ? "Hotspot turned off." : hotspot_failure_reason(out);
+            if (g_hotspot_on && g_message == "Hotspot did not come up.") {
+                g_message = "Could not stop hotspot.";
             }
-            g_message = !g_hotspot_on ? "Hotspot turned off." : "Could not stop hotspot.";
             view_model.set_deploy_state(!g_hotspot_on ? 3 : 4);
         } else {
-            client.set_timeout_ms(2000);
-            auto wifi = client.fetch_wifi_info();
-            if (!wifi.ok || wifi.ap_psk.size() < 8) {
-                g_message = wifi.ok
-                    ? "Engine AP passphrase too short. Set one in the web UI."
-                    : "Could not read engine Wi-Fi settings.";
-                view_model.set_deploy_state(4);
-                return;
-            }
-            if (!write_hotspot_conf(wifi.ap_ssid, wifi.ap_psk)) {
-                g_message = "Could not write hotspot config.";
-                view_model.set_deploy_state(4);
-                return;
-            }
-            std::string cmd = "systemctl start ";
-            cmd += kHotspotUnit;
-            cmd += " >/dev/null 2>&1";
-            std::system(cmd.c_str());
+            // The unit reads the AP name and key from the engine itself, as
+            // root, so nothing here has to write them anywhere.
+            const std::string out = hotspot_systemctl("start");
             probe_hotspot();
-            g_message = g_hotspot_on ? "Hotspot is up. Same name and key as the QR."
-                                     : hotspot_failure_reason();
+            g_message = !g_hotspot_on ? hotspot_failure_reason(out)
+                      : g_sharing_on  ? "Hotspot is up. Same name and key as the QR."
+                                      : "Hotspot is up. Local only, no internet.";
             view_model.set_deploy_state(g_hotspot_on ? 3 : 4);
+            if (g_hotspot_on) {
+                view::widgets::request_hotspot_card();
+            }
         }
+        return;
+    }
+
+    if (g_pending == SystemAction::Sharing) {
+        const bool want = !g_sharing_on;
+        const std::string out = hotspot_systemctl("start", want ? kShareUnit : kLocalOnlyUnit);
+        probe_hotspot();
+        const bool done = g_sharing_known && g_sharing_on == want;
+        if (!done) {
+            g_message = sharing_failure_reason(out);
+        }
+        else if (want) {
+            g_message = g_hotspot_on ? "Sharing internet with the hotspot."
+                                     : "The hotspot will share internet.";
+        }
+        else {
+            g_message = g_hotspot_on ? "Local only now. The web console still works."
+                                     : "The hotspot will be local only.";
+        }
+        view_model.set_deploy_state(done ? 3 : 4);
         return;
     }
 
@@ -353,10 +501,53 @@ void confirm_system_action(viewmodel::BaseViewModel& view_model) {
         const service::ActionOutcome out = client.db_restore(latest);
         g_message = out.ok ? "Restored from " + latest + "."
                            : out.error;
+        if (out.ok) {
+            // A restore can bring a different gadget with it; networking
+            // custody follows whatever is on the cable afterwards.
+            const AfterDeploy after = reconcile_network_after_deploy(client);
+            if (!after.note.empty()) {
+                g_message = after.note;
+            }
+        }
         view_model.set_deploy_state(out.ok ? 3 : 4);
         return;
     }
 
+    if (g_pending == SystemAction::Uninstall) {
+        if (!g_uninstall_sure) {
+            g_uninstall_sure = true;        // the band now asks the last time
+            view_model.set_deploy_state(1);
+            return;
+        }
+        const std::string out = hotspot_systemctl("start", kUninstallUnit);
+        if (!out.empty()) {
+            g_uninstall_sure = false;
+            g_message = (out.find("not found") != std::string::npos)
+                ? "Update the P4wnP1 engine for this."
+                : (out.find("authentication required") != std::string::npos ||
+                   out.find("Access denied") != std::string::npos)
+                ? "Not allowed. Update the P4wnP1 engine."
+                : "Could not start the uninstall.";
+            view_model.set_deploy_state(4);
+            return;
+        }
+        g_going_down = true;
+        g_message = "Removing P4wnP1. This app closes when it is done.";
+        view_model.set_deploy_state(3);
+        stop_uninstall_watch();
+        g_uninstall_started = lv_tick_get();
+        g_uninstall_watch = lv_timer_create(uninstall_watch_tick, 1000, &view_model);
+        return;
+    }
+
+    // Only the two power actions reach here, named outright. An action that
+    // fell through used to land on client.shutdown() -- the one call that
+    // cannot be taken back.
+    if (g_pending != SystemAction::Reboot && g_pending != SystemAction::Shutdown) {
+        g_message = "Nothing to confirm.";
+        view_model.set_deploy_state(4);
+        return;
+    }
     const bool rebooting = g_pending == SystemAction::Reboot;
 
     g_going_down = true;
@@ -458,16 +649,14 @@ void SystemScreen::render() {
     const int visible = list_rows_that_fit(state != 0);
     const int first = list_first_row(cursor, count, visible);
 
-    int gap = 0;
+    // The rows that cannot be undone are told apart by colour, not by a gap:
+    // a 4 px gap pushed the sixth row under the hint bar and made the list
+    // jump as it scrolled past it.
     for (int row = 0; row < visible && first + row < count; ++row) {
         const int index = first + row;
         const bool here = index == cursor;
         const bool grave = kRows[index].grave;
-
-        if (grave && index > 0 && !kRows[index - 1].grave) {
-            gap = kGroupGap;
-        }
-        const int y = kListTop + row * kListPitch + gap;
+        const int y = kListTop + row * kListPitch;
 
         if (here) {
             make_selection_band(content_, metric::kGutter - 3, y,
@@ -478,8 +667,10 @@ void SystemScreen::render() {
         auto* name = lv_label_create(content_);
         lv_label_set_text(name, kRows[index].name);
         lv_obj_set_style_text_font(name, here ? face(f_value) : face(f_label), 0);
-        lv_obj_set_style_text_color(
-            name, here ? (grave ? p.error : p.text) : p.text_secondary, 0);
+        lv_obj_set_style_text_color(name, grave ? p.error : (here ? p.text : p.text_secondary), 0);
+        if (grave && !here) {
+            lv_obj_set_style_text_opa(name, LV_OPA_80, 0);
+        }
         lv_obj_align(name, LV_ALIGN_TOP_LEFT, metric::kGutter, y);
 
         // Toggle switches for the three boolean rows
@@ -520,9 +711,12 @@ void SystemScreen::render() {
             draw_toggle(y, g_autostart_on);
         if (index == static_cast<int>(SystemAction::Hotspot) && g_hotspot_known)
             draw_toggle(y, g_hotspot_on);
+        if (index == static_cast<int>(SystemAction::Sharing) && g_sharing_known)
+            draw_toggle(y, g_sharing_on);
         if (index == static_cast<int>(SystemAction::BootDefault) && g_boot_default_known)
             draw_toggle(y, g_boot_default_on);
     }
+    make_scroll_tick(content_, kListTop, first, visible, count, kListPitch, p.border, p.brass);
 
     if (state == 0) {
         return;
@@ -548,13 +742,25 @@ void SystemScreen::render() {
                     tone = p.brass;
                     break;
                 case SystemAction::DBRestore:
-                    prompt = "Restore the most recent backup? This overwrites live data.";
+                    prompt = "Restore the last backup? It replaces current data.";
                     tone = p.error;
                     break;
                 case SystemAction::Hotspot:
-                    prompt = g_hotspot_on
-                        ? "Turn hotspot off? Anything joined to it drops off."
-                        : "Turn hotspot on? A phone can join and open the web UI.";
+                    prompt = g_hotspot_on  ? "Turn hotspot off? Anything joined to it drops off."
+                           : g_sharing_on  ? "Turn hotspot on? A phone can join and open the web console."
+                                           : "Turn hotspot on? Local only: no internet.";
+                    tone = p.brass;
+                    break;
+                case SystemAction::Uninstall:
+                    prompt = g_uninstall_sure
+                        ? "Last check: this cannot be undone. Remove it?"
+                        : "Remove P4wnP1 and everything it stored?";
+                    tone = p.error;
+                    break;
+                case SystemAction::Sharing:
+                    prompt = g_sharing_on
+                        ? "Stop sharing internet? Hotspot stays, local only."
+                        : "Share this Wi-Fi's internet with the hotspot?";
                     tone = p.brass;
                     break;
                 default:
@@ -602,6 +808,10 @@ void SystemScreen::render() {
         switch (g_pending) {
             case SystemAction::Reboot:   hint = "Y reboot    N cancel";   break;
             case SystemAction::Shutdown: hint = "Y shut down    N cancel"; break;
+            case SystemAction::Uninstall:
+                hint = g_uninstall_sure ? "Y remove everything    N cancel"
+                                        : "Y continue    N cancel";
+                break;
             default: break;
         }
         auto* k = lv_label_create(band);

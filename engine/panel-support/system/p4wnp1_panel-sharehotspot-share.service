@@ -1,0 +1,14 @@
+# "Share internet: on" for the sharing hotspot. The panel STARTS this unit
+# (polkit grants the sudo group `start` on it and nothing else); it records the
+# choice and, if the hotspot is up, NATs it out through wlan0 in place. The
+# argument is fixed here: nothing the panel writes reaches root.
+[Unit]
+Description=P4wnP1 hotspot: share internet
+# Wait for a hotspot start/stop already queued, so the two never interleave
+# (share-hotspot also takes a lock).
+After=p4wnp1_panel-sharehotspot.service
+
+[Service]
+# No RemainAfterExit: every start runs it again, and it is never "active".
+Type=oneshot
+ExecStart=/usr/lib/p4wnp1-aloa/share-hotspot sharing on

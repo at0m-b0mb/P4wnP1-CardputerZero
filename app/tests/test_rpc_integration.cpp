@@ -20,6 +20,12 @@
 #include <string>
 #include <vector>
 #include <cstdlib>
+#include <chrono>
+
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 namespace {
 
@@ -79,9 +85,39 @@ int main(int argc, char** argv) {
         check(service::interface_ip(s, "usbeth") == "172.16.0.1", "usbeth has its address");
         check(service::interface_ip(s, "wlan0") == "172.24.0.1", "wlan0 has its address");
 
-        check(s.wifi_ok && s.wifi == "AP P4wnP1", "wifi state is read");
+        check(s.wifi_ok && s.wifi == "AP_UP P4wnP1", "wifi state is read");
         check(s.reflexes_ok && s.reflexes == 3 && s.reflexes_armed == 2, "three reflexes, two armed");
         check(s.jobs_ok && s.jobs_running == 2, "two jobs running");
+    }
+
+    {
+        // An engine that accepts the connection and never answers. Each of
+        // the five reads would wait out the full timeout in turn; the first
+        // transport failure must end the snapshot instead.
+        const int hang = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in addr{};
+        addr.sin_family = AF_INET;
+        addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        addr.sin_port = 0;
+        socklen_t len = sizeof addr;
+        const bool listening =
+            hang >= 0 && ::bind(hang, reinterpret_cast<sockaddr*>(&addr), sizeof addr) == 0 &&
+            ::listen(hang, 8) == 0 &&
+            ::getsockname(hang, reinterpret_cast<sockaddr*>(&addr), &len) == 0;
+        check(listening, "a service that never answers can be stood up");
+        if (listening) {
+            service::RpcClient client("http://127.0.0.1:" + std::to_string(ntohs(addr.sin_port)), good);
+            client.set_timeout_ms(400);
+            const auto t0 = std::chrono::steady_clock::now();
+            const service::StatusSnapshot s = client.fetch_status();
+            const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                std::chrono::steady_clock::now() - t0).count();
+            check(!s.usb_ok && !s.wifi_ok, "a silent service yields no readings");
+            check(ms < 1200, "...after ONE timeout, not five in a row");
+        }
+        if (hang >= 0) {
+            ::close(hang);
+        }
     }
 
     std::printf("\n  an unknown method\n");
@@ -115,6 +151,40 @@ int main(int argc, char** argv) {
         check(!sent.value("use_RNDIS", true),
               "a function that was on before but not ticked is explicitly off");
         check(!sent.value("use_HID_MOUSE", true), "an untouched function stays off");
+    }
+
+    std::printf("\n  the mass-storage disk\n");
+    {
+        service::RpcClient client(base, good);
+        const service::Listing flash = client.list_ums_images(false);
+        const service::Listing cds = client.list_ums_images(true);
+        check(flash.ok && flash.items.size() == 2, "flash-drive images are listed");
+        check(cds.ok && cds.items.size() == 1 && cds.items[0] == "boot.iso",
+              "...and CD-ROM images separately");
+
+        service::UmsDisk now;
+        check(client.deployed_ums(now) && now.file == "old.bin" && !now.cdrom,
+              "the deployed disk is read back");
+
+        // A chosen disk is WRITTEN, as a bare name with its kind.
+        const service::UmsDisk iso{"boot.iso", true};
+        service::DeployOutcome out = client.deploy_gadget({"use_UMS"}, &iso);
+        nlohmann::json sent = nlohmann::json::parse(out.sent_body, nullptr, false);
+        check(out.ok && sent["ums_settings"]["file"] == "boot.iso" &&
+                  sent["ums_settings"]["cdrom"] == true,
+              "a chosen CD-ROM image goes out with the deploy");
+
+        // Without mass storage ticked the disk is not touched.
+        out = client.deploy_gadget({"use_HID_KEYBOARD"}, &iso);
+        sent = nlohmann::json::parse(out.sent_body, nullptr, false);
+        check(out.ok && sent["ums_settings"]["file"] == "old.bin",
+              "...and is left alone when mass storage is not ticked");
+
+        // No choice: carried, like every other field.
+        out = client.deploy_gadget({"use_UMS"});
+        sent = nlohmann::json::parse(out.sent_body, nullptr, false);
+        check(out.ok && sent["ums_settings"]["file"] == "old.bin",
+              "...and carried when the page made no choice");
     }
 
     std::printf("\n  a deploy the service refuses\n");
@@ -207,6 +277,26 @@ int main(int argc, char** argv) {
         check(client.delete_loadout("demo-bench").ok, "a loadout can be deleted");
     }
     {
+        // "Boot default" on: the startup loadout is CLEARED, which has to
+        // reach the service as an empty name. set_startup_loadout("") is
+        // refused locally, and that refusal was the toggle's whole bug.
+        service::RpcClient client(base, good);
+        check(!client.set_startup_loadout("").ok, "an empty name is still refused by the setter");
+        check(client.clear_startup_loadout().ok, "...while clearing the startup loadout works");
+        const std::string cmd = "curl -s '" + base + "/__acted' -o /tmp/.acted2.json";
+        check(std::system(cmd.c_str()) == 0, "...and the service recorded it");
+        std::FILE* f = std::fopen("/tmp/.acted2.json", "rb");
+        std::string body;
+        if (f) {
+            char buf[8192];
+            const std::size_t n = std::fread(buf, 1, sizeof(buf), f);
+            body.assign(buf, n);
+            std::fclose(f);
+        }
+        check(body.find("\"method\": \"SetStartupMasterTemplate\", \"msg\": \"\"") != std::string::npos,
+              "...as SetStartupMasterTemplate with an empty name");
+    }
+    {
         // An empty selection must never reach the wire: {"msg":""} would ask
         // the service to deploy a loadout with no name.
         service::RpcClient client(base, good);
@@ -222,6 +312,22 @@ int main(int argc, char** argv) {
         const service::ActionOutcome out = client.deploy_loadout("ghost");
         check(!out.ok, "a refused loadout is reported as failed");
         check(out.error == "no such template", "...in the service's own words, not ours");
+    }
+
+    std::printf("\n  bluetooth\n");
+    {
+        service::RpcClient client(base, good);
+        const auto bt = client.fetch_bluetooth_info();
+        check(bt.ok, "the controller answers");
+        check(bt.address_hex == "B8:27:EB:FF:12:34", "...and its base64 address reads as AA:BB:CC:DD:EE:FF");
+        check(service::bluetooth_address_text("uCfr_xI0") == "B8:27:EB:FF:12:34",
+              "the URL-safe alphabet decodes too");
+        check(service::bluetooth_address_text("uCfr/xI0==") == "B8:27:EB:FF:12:34",
+              "...and stray padding is tolerated");
+        check(service::bluetooth_address_text("AQID") == "AQID",
+              "three bytes are not an address: shown as they came");
+        check(service::bluetooth_address_text("not base64!") == "not base64!",
+              "undecodable text is shown as it came");
     }
 
     std::printf("\n  jobs\n");

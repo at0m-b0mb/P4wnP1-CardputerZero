@@ -14,7 +14,6 @@ enum class AppPage {
     Payloads = 2,
     Loadouts = 3,
     Jobs     = 4,
-    System   = 5,
     // The Wi-Fi network page, modelled on the upstream P4wnP1 web console's
     // Wi-Fi tab: a banner for the current radio state (mode, SSID, IP), a
     // list of stored Wi-Fi configurations (STA to home, AP hotspot, etc.),
@@ -23,11 +22,15 @@ enum class AppPage {
     // phone joins with a scan rather than by typing a 20-character PSK on a
     // 46-key keyboard, then opens http://172.24.0.1:8000 for the full web
     // console.
-    Network    = 6,
+    Network    = 5,
     // Bluetooth controller info and stored BT configs. The engine manages the
     // radio (powered, discoverable, NAP, BLE); the panel lists stored configs
     // and deploys or deletes them, same as it does for Wi-Fi.
-    Bluetooth  = 7,
+    Bluetooth  = 6,
+    // Settings come last, where every phone and laptop puts them: the page
+    // you visit to change how the device behaves, not to use it. It was 6/8
+    // in the middle of the tools, which the owner found unnatural.
+    System     = 7,
 };
 
 // Pages in the order the page key walks them, and how many there are. Kept

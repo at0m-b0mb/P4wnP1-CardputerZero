@@ -15,6 +15,7 @@
 #include "theme.h"
 #include "ui_const.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -56,6 +57,24 @@ std::string g_message;
 service::RpcClient::DeployedTAS g_deployed_tas;
 std::vector<std::string> g_stored_tas;
 JobsAction g_jobs_action = JobsAction::StopAll;
+// The trigger-action set the band is asking about, by NAME, captured when it
+// was armed. Confirming by cursor index meant a list re-read in between (the
+// 2 s poll, or a set added in the web console) could apply or delete a
+// different set from the one the operator said yes to.
+std::string g_armed_tas;
+
+bool cursor_on_a_set(int32_t cursor) {
+    return cursor >= 0 && cursor < static_cast<int32_t>(g_stored_tas.size());
+}
+
+// After the list changes: keep the cursor on a row that exists.
+void clamp_tas_cursor(viewmodel::BaseViewModel& view_model) {
+    const int32_t count = static_cast<int32_t>(g_stored_tas.size());
+    const int32_t cursor = view_model.gadget_cursor();
+    if (cursor >= count || cursor < 0) {
+        view_model.set_gadget_cursor(count > 0 ? count - 1 : 0);
+    }
+}
 
 
 
@@ -83,6 +102,9 @@ JobsAction jobs_action() { return g_jobs_action; }
 
 void arm_deploy_tas(viewmodel::BaseViewModel& view_model) {
     if (g_stored_tas.empty() || view_model.deploy_state() != 0) return;
+    const int32_t cursor = view_model.gadget_cursor();
+    if (!cursor_on_a_set(cursor)) return;
+    g_armed_tas = g_stored_tas[static_cast<std::size_t>(cursor)];
     g_jobs_action = JobsAction::DeployTAS;
     view_model.set_deploy_state(1);
 }
@@ -90,20 +112,24 @@ void arm_deploy_tas(viewmodel::BaseViewModel& view_model) {
 void arm_delete_tas(viewmodel::BaseViewModel& view_model) {
     if (g_stored_tas.empty() || view_model.deploy_state() != 0) return;
     const int32_t cursor = view_model.gadget_cursor();
-    if (cursor < 0 || cursor >= static_cast<int32_t>(g_stored_tas.size())) return;
+    if (!cursor_on_a_set(cursor)) return;
+    g_armed_tas = g_stored_tas[static_cast<std::size_t>(cursor)];
     g_jobs_action = JobsAction::DeleteTAS;
     view_model.set_deploy_state(1);
 }
 
 void confirm_deploy_tas(viewmodel::BaseViewModel& view_model) {
-    const int32_t cursor = view_model.gadget_cursor();
-    if (cursor < 0 || cursor >= static_cast<int32_t>(g_stored_tas.size())) {
-        g_message = "nothing selected";
+    if (g_armed_tas.empty() || !g_rows.empty()) {
+        // A job started after the band went up: the band is gone from the
+        // screen, so the question it asked is not answered by this Y.
+        g_message = g_armed_tas.empty() ? "Nothing selected." : "A job started. Nothing applied.";
         g_jobs_action = JobsAction::StopAll;
+        g_armed_tas.clear();
         view_model.set_deploy_state(4);
         return;
     }
-    const std::string& name = g_stored_tas[static_cast<std::size_t>(cursor)];
+    const std::string name = g_armed_tas;
+    g_armed_tas.clear();
     service::RpcClient client(api_base(), token_path());
     client.set_timeout_ms(4000);
     const service::ActionOutcome out = client.deploy_stored_trigger_action_sets(name);
@@ -113,24 +139,24 @@ void confirm_deploy_tas(viewmodel::BaseViewModel& view_model) {
 }
 
 void confirm_delete_tas(viewmodel::BaseViewModel& view_model) {
-    const int32_t cursor = view_model.gadget_cursor();
-    if (cursor < 0 || cursor >= static_cast<int32_t>(g_stored_tas.size())) {
-        g_message = "nothing selected";
+    if (g_armed_tas.empty() || !g_rows.empty()) {
+        g_message = g_armed_tas.empty() ? "Nothing selected." : "A job started. Nothing deleted.";
         g_jobs_action = JobsAction::StopAll;
+        g_armed_tas.clear();
         view_model.set_deploy_state(4);
         return;
     }
-    const std::string& name = g_stored_tas[static_cast<std::size_t>(cursor)];
+    const std::string name = g_armed_tas;
+    g_armed_tas.clear();
     service::RpcClient client(api_base(), token_path());
     client.set_timeout_ms(4000);
     const service::ActionOutcome out = client.delete_stored_trigger_action_sets(name);
     g_message = out.ok ? "Deleted: " + name : out.error;
     g_jobs_action = JobsAction::StopAll;
     if (out.ok) {
-        g_stored_tas.erase(g_stored_tas.begin() + cursor);
-        if (cursor >= static_cast<int32_t>(g_stored_tas.size()) && !g_stored_tas.empty()) {
-            view_model.set_gadget_cursor(static_cast<int32_t>(g_stored_tas.size()) - 1);
-        }
+        g_stored_tas.erase(std::remove(g_stored_tas.begin(), g_stored_tas.end(), name),
+                           g_stored_tas.end());
+        clamp_tas_cursor(view_model);
     }
     view_model.set_deploy_state(out.ok ? 3 : 4);
 }
@@ -194,10 +220,27 @@ void JobsScreen::poll() {
         g_ever_reached = true;
         g_last_ok_ms = now_ms();
 
-        g_deployed_tas = client.fetch_deployed_trigger_action_set();
-        const service::Listing tas_list = client.list_stored_trigger_action_sets();
-        if (tas_list.ok) {
-            g_stored_tas = tas_list.items;
+        // The trigger-set list is NOT re-read while a band is up, as on the
+        // Network and Bluetooth pages: the operator is answering a question
+        // about the list they can see.
+        if (view_model().deploy_state() == 0) {
+            g_deployed_tas = client.fetch_deployed_trigger_action_set();
+            const service::Listing tas_list = client.list_stored_trigger_action_sets();
+            if (tas_list.ok) {
+                g_stored_tas = tas_list.items;
+                clamp_tas_cursor(view_model());
+            }
+        }
+        else if (view_model().deploy_state() == 1 && !g_rows.empty() &&
+                 (g_jobs_action == JobsAction::DeployTAS ||
+                  g_jobs_action == JobsAction::DeleteTAS)) {
+            // A job started while "Apply X?" was up. The job list takes the
+            // screen and the band with it, so withdraw the question rather
+            // than leave an invisible one for a later Y to answer.
+            g_jobs_action = JobsAction::StopAll;
+            g_armed_tas.clear();
+            view_model().set_deploy_state(0);
+            return;  // the state change re-renders
         }
     }
 
@@ -393,14 +436,14 @@ void JobsScreen::render() {
         std::string tas_prompt;
         switch (state) {
             case 1:
+                // The armed name, not the row under the cursor: the band
+                // asks about exactly what Y will act on.
                 if (g_jobs_action == JobsAction::DeployTAS) {
-                    tas_prompt = "Apply \"" +
-                        g_stored_tas[static_cast<std::size_t>(cursor)] + "\"?";
+                    tas_prompt = "Apply \"" + g_armed_tas + "\"?";
                     message = tas_prompt.c_str();
                     tone = p.brass;
                 } else if (g_jobs_action == JobsAction::DeleteTAS) {
-                    tas_prompt = "Delete \"" +
-                        g_stored_tas[static_cast<std::size_t>(cursor)] + "\"?";
+                    tas_prompt = "Delete \"" + g_armed_tas + "\"?";
                     message = tas_prompt.c_str();
                     tone = p.warning;
                 }

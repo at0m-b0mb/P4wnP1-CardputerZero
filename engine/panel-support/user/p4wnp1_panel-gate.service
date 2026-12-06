@@ -1,0 +1,20 @@
+[Unit]
+Description=P4wnP1 auto-start trigger
+# Fired by the companion .timer unit shortly after the user session starts.
+# Only for the sudo group, the panel's users. The timer is enabled globally, so
+# without this ANY account whose user manager starts -- an SSH login is enough
+# -- launched a second panel that fought the owner's for /dev/fb0. Nobody else
+# could use one anyway: the token handoff and every polkit grant the panel
+# needs are for the sudo group only. (In a user manager, ConditionGroup= checks
+# that user's groups.)
+ConditionGroup=sudo
+
+[Service]
+Type=oneshot
+# Check whether the P4wnP1 engine is reachable. If it is, start the panel
+# (which takes over the framebuffer from APPLaunch). If not, do nothing and
+# let APPLaunch stay -- the user gets the normal launcher.
+ExecStart=/bin/sh -c '\
+    if curl -sf --max-time 2 http://127.0.0.1:8000/ >/dev/null 2>&1; then \
+        /usr/bin/systemctl --user start p4wnp1_panel.service; \
+    fi'

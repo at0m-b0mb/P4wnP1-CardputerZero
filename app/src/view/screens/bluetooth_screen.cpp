@@ -45,6 +45,17 @@ void refresh(service::RpcClient& client) {
     g_stored = shelf.items;
 }
 
+// After the list changes (a delete, or a poll that finds it shorter): keep
+// the cursor on a row that exists, so the next Enter or Del does not answer
+// "nothing selected" against a list that plainly has rows.
+void clamp_cursor(viewmodel::BaseViewModel& view_model) {
+    const int32_t count = static_cast<int32_t>(g_stored.size());
+    const int32_t cursor = view_model.gadget_cursor();
+    if (cursor >= count || cursor < 0) {
+        view_model.set_gadget_cursor(count > 0 ? count - 1 : 0);
+    }
+}
+
 const std::string& selected_name(viewmodel::BaseViewModel& view_model) {
     static const std::string none;
     const int32_t cursor = view_model.gadget_cursor();
@@ -71,7 +82,7 @@ void arm_bluetooth_action(viewmodel::BaseViewModel& view_model, BluetoothAction 
 void confirm_bluetooth_action(viewmodel::BaseViewModel& view_model) {
     const std::string name = selected_name(view_model);
     if (name.empty()) {
-        g_message = "nothing selected";
+        g_message = "Nothing selected.";
         view_model.set_deploy_state(4);
         return;
     }
@@ -88,6 +99,7 @@ void confirm_bluetooth_action(viewmodel::BaseViewModel& view_model) {
             out = client.delete_bluetooth_stored(name);
             if (out.ok) {
                 refresh(client);
+                clamp_cursor(view_model);
             }
             break;
         default:
@@ -99,6 +111,7 @@ void confirm_bluetooth_action(viewmodel::BaseViewModel& view_model) {
     if (out.ok) {
         if (g_pending == BluetoothAction::Deploy) {
             refresh(client);
+            clamp_cursor(view_model);
         }
         g_message = g_pending == BluetoothAction::Delete
                         ? "Deleted " + name + "."
@@ -143,6 +156,7 @@ void BluetoothScreen::poll() {
     service::RpcClient client(api_base(), token_path());
     client.set_timeout_ms(1200);
     refresh(client);
+    clamp_cursor(view_model());
     render();
 }
 
@@ -152,6 +166,7 @@ void BluetoothScreen::build_content(lv_obj_t* content) {
     service::RpcClient client(api_base(), token_path());
     client.set_timeout_ms(1500);
     refresh(client);
+    clamp_cursor(view_model());
 
     lv_subject_add_observer_obj(view_model().gadget_cursor_subject(), state_changed, content, this);
     lv_subject_add_observer_obj(view_model().deploy_state_subject(), state_changed, content, this);
@@ -202,7 +217,7 @@ void BluetoothScreen::render() {
 
     {
         // Line 1: availability + name
-        const char* avail = g_info.available ? "BT available" : "BT unavailable";
+        const char* avail = g_info.available ? "Bluetooth ready" : "No Bluetooth";
         auto* status = lv_label_create(content_);
         lv_label_set_text(status, avail);
         lv_obj_set_style_text_font(status, face(f_label), 0);
@@ -216,6 +231,9 @@ void BluetoothScreen::render() {
             lv_obj_set_style_text_color(name, p.text, 0);
             lv_obj_set_width(name, 160);
             lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
+            // Flush right, like every other page's top-right value (a left-
+            // aligned label in a 160 px box sat in the middle of the line).
+            lv_obj_set_style_text_align(name, LV_TEXT_ALIGN_RIGHT, 0);
             lv_obj_align(name, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 1);
         }
 
@@ -225,12 +243,16 @@ void BluetoothScreen::render() {
             const int pip_vy = (lv_font_get_line_height(face(f_note)) - kPipSz) / 2;
             const int fy = 15;
 
-            struct Flag { const char* label; bool active; int width; };
+            // Each label is MEASURED, not given a fixed width: the fixed 42 px
+            // for "Hidden" was narrower than the face draws it, so the next
+            // pip landed on the "n" and read as "Hidden• Classic".
+            struct Flag { const char* label; bool active; };
             const Flag flags[] = {
-                {g_info.powered      ? "On"      : "Off",     g_info.powered,      24},
-                {g_info.discoverable ? "Disc"    : "Hidden",  g_info.discoverable, 42},
-                {g_info.low_energy   ? "BLE"     : "Classic", g_info.low_energy,   48},
+                {g_info.powered      ? "On"      : "Off",     g_info.powered},
+                {g_info.discoverable ? "Visible" : "Hidden",  g_info.discoverable},
+                {g_info.low_energy   ? "BLE"     : "Classic", g_info.low_energy},
             };
+            constexpr int kFlagGap = 10;
             int fx = metric::kGutter;
             for (const auto& f : flags) {
                 auto* dot = lv_obj_create(content_);
@@ -247,7 +269,10 @@ void BluetoothScreen::render() {
                 lv_obj_set_style_text_color(fl, f.active ? p.text_secondary
                                                          : p.text_disabled, 0);
                 lv_obj_align(fl, LV_ALIGN_TOP_LEFT, fx + kPipSz + 3, fy);
-                fx += kPipSz + 3 + f.width;
+                lv_point_t size{};
+                lv_text_get_size(&size, f.label, face(f_note), 0, 0, LV_COORD_MAX,
+                                 LV_TEXT_FLAG_NONE);
+                fx += kPipSz + 3 + size.x + kFlagGap;
             }
             if (g_info.nap) {
                 auto* dot = lv_obj_create(content_);
@@ -279,7 +304,7 @@ void BluetoothScreen::render() {
     // --- stored configs list -----------------------------------------------
     if (g_stored.empty()) {
         auto* none = lv_label_create(content_);
-        lv_label_set_text(none, g_listed_ok ? "No BT configs stored" : "shelf did not answer");
+        lv_label_set_text(none, g_listed_ok ? "No Bluetooth setups saved" : "Could not read the saved list");
         lv_obj_set_style_text_font(none, face(f_value), 0);
         lv_obj_set_style_text_color(none, g_listed_ok ? p.text_secondary : p.error, 0);
         lv_obj_align(none, LV_ALIGN_TOP_LEFT, metric::kGutter, 32);
@@ -287,7 +312,7 @@ void BluetoothScreen::render() {
         auto* why = lv_label_create(content_);
         lv_label_set_text(why,
                           g_listed_ok
-                              ? "Save a BT config from the web UI, then it appears here."
+                              ? "Save a Bluetooth setup in the web console; it appears here."
                               : "The service did not answer, so what is stored is unknown.");
         lv_obj_set_style_text_font(why, face(f_note), 0);
         lv_obj_set_style_text_color(why, p.text_disabled, 0);
@@ -302,7 +327,9 @@ void BluetoothScreen::render() {
             lv_label_set_text(stored, s);
             lv_obj_set_style_text_font(stored, face(f_note), 0);
             lv_obj_set_style_text_color(stored, p.text_disabled, 0);
-            lv_obj_align(stored, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 32);
+            // On the flags line, right: at y=32 it sat inside the first
+            // row's selection band.
+            lv_obj_align(stored, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 15);
         }
 
         const int32_t cursor = view_model().gadget_cursor();

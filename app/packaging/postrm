@@ -7,6 +7,11 @@
 # NetworkManager, never disable it, so a reboot starts it again regardless.
 set -e
 
+# Pairs with the preinst/postinst call: retires the 0.8.0 hotspot conffile.
+if command -v dpkg-maintscript-helper >/dev/null 2>&1; then
+    dpkg-maintscript-helper rm_conffile /etc/p4wnp1_panel/sharehotspot.conf 0.9.0~ -- "$@"
+fi
+
 case "$1" in
     remove|purge)
         rm -f /run/p4wnp1-panel/networkmanager-borrowed

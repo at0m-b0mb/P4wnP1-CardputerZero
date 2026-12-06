@@ -9,6 +9,12 @@
 #include "base_screen.h"
 
 #include <cstddef>
+#include <string>
+#include <vector>
+
+namespace service {
+class RpcClient;
+}
 
 namespace screen {
 
@@ -71,6 +77,30 @@ bool selection_carries_network(const viewmodel::BaseViewModel& view_model);
 bool selection_over_budget(const viewmodel::BaseViewModel& view_model);
 
 CableAction cable_action();
+
+// Back to composing: a plain Enter deploys the toggles. Called on N, Esc and
+// before Enter arms, so a cancelled preset question cannot come back as the
+// answer to a later deploy.
+void reset_cable_action();
+
+// After ANY deploy that can change the USB gadget -- the Cable page's own, a
+// USB preset, a loadout, a DB restore, the Network page's AP-off loadout --
+// re-read the deployed functions and borrow or hand back NetworkManager to
+// match. Only the Cable page's own deploy used to, so a loadout that brought
+// up RNDIS left NetworkManager fighting it, and one that dropped it left
+// NetworkManager stopped.
+struct AfterDeploy {
+    bool read = false;                // the gadget could be read back
+    std::vector<std::string> on;      // its use_* keys, when read
+    std::string note;                 // the line to show; "" when nothing to say
+};
+AfterDeploy reconcile_network_after_deploy(service::RpcClient& client);
+
+// Step the mass-storage disk on: each image in turn, then an empty drive.
+void cycle_disk();
+
+// How many images the last listing found.
+int disk_count();
 
 class CableScreen : public BaseScreen {
 public:

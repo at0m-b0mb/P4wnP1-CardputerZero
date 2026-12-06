@@ -1,0 +1,16 @@
+#!/bin/sh
+# Retire /etc/p4wnp1_panel/sharehotspot.conf, which 0.8.0 and earlier shipped.
+#
+# From 0.9.0 the sharing hotspot belongs to p4wnp1-aloa (the engine), which
+# reads the AP name and passphrase from the engine itself. The old file could
+# hold that passphrase, so it is removed the Debian way rather than left
+# orphaned: an unmodified copy is deleted, a modified one is kept as
+# .dpkg-bak. The same call has to appear in preinst, postinst and postrm.
+set -e
+
+if command -v dpkg-maintscript-helper >/dev/null 2>&1; then
+    dpkg-maintscript-helper rm_conffile /etc/p4wnp1_panel/sharehotspot.conf 0.9.0~ -- "$@"
+fi
+
+#DEBHELPER#
+exit 0

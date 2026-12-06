@@ -60,7 +60,87 @@ std::vector<std::string> g_usb_presets;
 int g_preset_index = 0;
 CableAction g_cable_action = CableAction::Compose;
 
+// The mass-storage disk, chosen with D. Flash-drive images first, then CD-ROM
+// images, then index -1: an empty drive. Fetched once per screen build, and
+// the selection starts at whatever the deployed gadget presents, so ticking
+// Mass storage and deploying never silently swaps the disk.
+//
+// Before this the page could tick Mass storage but not say WHICH disk: the
+// deploy carried the previous gadget's ums_settings, which after any non-UMS
+// gadget was an empty drive -- a USB disk with no media and no way, on the
+// device, to give it one.
+std::vector<service::UmsDisk> g_disks;
+int g_disk_index = -1;
+bool g_disks_listed = false;  // the service answered both listings
+
+constexpr int kUmsRow = 5;  // index of use_UMS in kFunctions
+static_assert(kUmsRow < kGadgetRows, "use_UMS must be a row");
+
+bool ums_ticked(int32_t mask) { return (mask & (1 << kUmsRow)) != 0; }
+
+const service::UmsDisk* chosen_disk() {
+    return (g_disk_index >= 0 && g_disk_index < static_cast<int>(g_disks.size()))
+               ? &g_disks[static_cast<std::size_t>(g_disk_index)]
+               : nullptr;
+}
+
+// "test.bin, flash drive" / "boot.iso, CD-ROM" / "none (empty drive)".
+std::string disk_label() {
+    const service::UmsDisk* d = chosen_disk();
+    if (!d) {
+        return "none (empty drive)";
+    }
+    return d->file + (d->cdrom ? ", CD-ROM" : ", flash drive");
+}
+
+// The toggles, as a selection mask, from the use_* keys the engine reports.
+int32_t mask_from_keys(const std::vector<std::string>& on) {
+    int32_t mask = 0;
+    for (int i = 0; i < kGadgetRows; ++i) {
+        for (const auto& key : on) {
+            if (key == kFunctions[static_cast<std::size_t>(i)].key) {
+                mask |= 1 << i;
+            }
+        }
+    }
+    return mask;
+}
+
 } // namespace
+
+AfterDeploy reconcile_network_after_deploy(service::RpcClient& client) {
+    // Read back what is on the cable NOW, rather than trusting what was
+    // asked for: a loadout, a preset or a DB restore names its gadget
+    // indirectly, and only the engine knows what it became.
+    AfterDeploy after;
+    after.read = client.deployed_functions(after.on);
+    if (!after.read) {
+        // Not knowing is not a reason to guess in either direction.
+        after.note = "Deployed. Networking not checked: no gadget reading.";
+        return after;
+    }
+    const bool armed = service::carries_network(after.on);
+    const service::netcustody::Outcome custody =
+        service::netcustody::reconcile_now(service::netcustody::system_effects(), armed);
+    after.note = service::netcustody::custody_note(armed, custody);
+    return after;
+}
+
+void reset_cable_action() {
+    g_cable_action = CableAction::Compose;
+}
+
+void cycle_disk() {
+    const int n = static_cast<int>(g_disks.size());
+    if (n == 0) {
+        g_disk_index = -1;
+        return;
+    }
+    // -1 (empty) -> 0 -> ... -> n-1 -> -1
+    g_disk_index = (g_disk_index + 1 >= n) ? -1 : g_disk_index + 1;
+}
+
+int disk_count() { return static_cast<int>(g_disks.size()); }
 
 
 void deploy_selected(viewmodel::BaseViewModel& view_model) {
@@ -74,7 +154,12 @@ void deploy_selected(viewmodel::BaseViewModel& view_model) {
 
     service::RpcClient client(api_base(), token_path());
     client.set_timeout_ms(8000);  // configfs teardown and rebuild is not instant
-    const service::DeployOutcome out = client.deploy_gadget(keys);
+    service::UmsDisk empty;
+    const service::UmsDisk* disk = chosen_disk();
+    // Only claim the disk when the listing worked; otherwise carry what the
+    // gadget had, rather than ejecting a disk we simply could not see.
+    const service::DeployOutcome out =
+        client.deploy_gadget(keys, g_disks_listed ? (disk ? disk : &empty) : nullptr);
     g_last_error = out.error;
 
     if (out.ok) {
@@ -87,23 +172,15 @@ void deploy_selected(viewmodel::BaseViewModel& view_model) {
         // deployed, and saying otherwise would be the larger lie. It is
         // reported alongside, because a device whose networking did not come
         // back is something the operator has to know about.
+        //
+        // Short and in the operator's terms, chosen by direction and by the
+        // step that failed (custody_note). Every failure used to read "Wi-Fi
+        // left running, as it was" -- including a hand-back whose START
+        // failed, which leaves NetworkManager DOWN.
         const bool armed = service::carries_network(keys);
         const service::netcustody::Outcome custody =
             service::netcustody::reconcile_now(service::netcustody::system_effects(), armed);
-        g_custody_note.clear();
-        if (!custody.ok) {
-            // Short and in the operator's terms. The path and errno belong in
-            // a log: on screen "Deployed. Networking untouched: could not
-            // record the borrow at /run/..." was cut off mid-path and read as
-            // a failure, when the deploy had worked and Wi-Fi was simply left
-            // running -- which is what keeps SSH and the web console up.
-            (void)custody.needs_root;
-            g_custody_note = "Deployed. Wi-Fi left running, as it was.";
-        }
-        else if (custody.changed) {
-            g_custody_note = armed ? "NetworkManager paused while this gadget is up."
-                                   : "NetworkManager running again.";
-        }
+        g_custody_note = service::netcustody::custody_note(armed, custody);
     }
 
     view_model.set_deploy_state(out.ok ? 3 : 4);
@@ -167,7 +244,16 @@ void confirm_usb_preset(viewmodel::BaseViewModel& view_model) {
     g_custody_note.clear();
 
     if (out.ok) {
-        g_custody_note = "Applied USB preset: " + name;
+        // A preset is a gadget deploy like any other: networking custody
+        // follows what it brought up, and the toggles follow the cable. They
+        // used to keep showing the composition from before the preset.
+        const AfterDeploy after = reconcile_network_after_deploy(client);
+        if (after.read) {
+            view_model.set_gadget_mask(mask_from_keys(after.on));
+        }
+        // One line fits the band, and what custody did is the part the
+        // operator cannot see for themselves.
+        g_custody_note = after.note.empty() ? "Applied USB preset: " + name : after.note;
     }
     g_cable_action = CableAction::Compose;
     view_model.set_deploy_state(out.ok ? 3 : 4);
@@ -196,6 +282,38 @@ void CableScreen::build_content(lv_obj_t* content) {
         g_usb_presets = presets.items;
     }
     g_preset_index = 0;
+    // A page entered fresh asks nothing yet; a preset question left over from
+    // the last visit must not become the next Enter's question.
+    g_cable_action = CableAction::Compose;
+
+    // Start from what is REALLY on the cable. The selection used to start
+    // from a built-in Keyboard + RNDIS every time, so the page showed two
+    // functions while the engine was running four (RNDIS, CDC ECM, keyboard,
+    // mouse) and the web console, correctly, said so. Re-read on every visit:
+    // a deploy from the web console changes it behind this page's back.
+    std::vector<std::string> on;
+    if (view_model().deploy_state() == 0 && client.deployed_functions(on)) {
+        view_model().set_gadget_mask(mask_from_keys(on));
+    }
+
+    g_disks.clear();
+    g_disk_index = -1;
+    const service::Listing flash = client.list_ums_images(false);
+    const service::Listing cds = client.list_ums_images(true);
+    g_disks_listed = flash.ok && cds.ok;
+    for (const auto& n : flash.items) g_disks.push_back({n, false});
+    for (const auto& n : cds.items) g_disks.push_back({n, true});
+    service::UmsDisk now;
+    if (client.deployed_ums(now) && !now.file.empty()) {
+        // The engine stores the bare name; an older one may hold a full path.
+        const std::size_t slash = now.file.find_last_of('/');
+        const std::string base = slash == std::string::npos ? now.file : now.file.substr(slash + 1);
+        for (std::size_t i = 0; i < g_disks.size(); ++i) {
+            if (g_disks[i].file == base && g_disks[i].cdrom == now.cdrom) {
+                g_disk_index = static_cast<int>(i);
+            }
+        }
+    }
 
     lv_subject_add_observer_obj(view_model().gadget_mask_subject(), state_changed, content, this);
     lv_subject_add_observer_obj(view_model().gadget_cursor_subject(), state_changed, content, this);
@@ -308,8 +426,15 @@ void CableScreen::render() {
         const int x = metric::kGutter + col * kColumnWidth;
         const int y = rows_y + row * kRowPitch;
 
+        // The band and the cost pips share one right edge, so the pips sit
+        // INSIDE the band with a margin. They were placed 12 px from the
+        // column edge against a band that ended 9 px from it: the last pip
+        // straddled the band's edge, which on the device read as the
+        // highlight not covering the row.
+        constexpr int kBandRight = 4;              // column edge -> band edge
+        constexpr int kPipInset  = kBandRight + 6; // column edge -> last pip's right
         if (here) {
-            make_selection_band(content_, x - 3, y, kColumnWidth - 6,
+            make_selection_band(content_, x - 3, y, kColumnWidth + 3 - kBandRight,
                                 face(f_value), p.brass);
         }
 
@@ -358,7 +483,7 @@ void CableScreen::render() {
             lv_obj_set_style_bg_color(dot, on ? p.brass : p.border, 0);
             lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
             lv_obj_align(dot, LV_ALIGN_TOP_LEFT,
-                         x + kColumnWidth - 12 - (fn.cost - 1 - pip) * 7,
+                         x + kColumnWidth - kPipInset - kPipSz - (fn.cost - 1 - pip) * 7,
                          y + pip_vy);
         }
     }
@@ -371,9 +496,17 @@ void CableScreen::render() {
     std::string preset_prompt;
     switch (deploy_state) {
         case 1:
-            if (g_cable_action == CableAction::Preset) {
+            if (g_cable_action == CableAction::Preset &&
+                g_preset_index >= 0 &&
+                g_preset_index < static_cast<int>(g_usb_presets.size())) {
+                // Bounds-checked: the list is re-fetched on every page build
+                // and may come back shorter, or empty.
                 const std::string& pname = g_usb_presets[static_cast<std::size_t>(g_preset_index)];
                 preset_prompt = "Load USB preset \"" + pname + "\"?";
+                message = preset_prompt.c_str();
+                tone = p.brass;
+            } else if (ums_ticked(mask) && g_disks_listed) {
+                preset_prompt = "Deploy with disk " + disk_label() + "?";
                 message = preset_prompt.c_str();
                 tone = p.brass;
             } else {
@@ -397,6 +530,20 @@ void CableScreen::render() {
             if (over) {
                 message = "Over budget. Turn something off before deploying.";
                 tone = p.error;
+            } else if (ums_ticked(mask) || cursor == kUmsRow) {
+                // The disk line, whenever mass storage is on or under the
+                // cursor: the one setting this page has beyond on and off.
+                if (!g_disks_listed) {
+                    message = "Disk: the service did not list images.";
+                    tone = p.warning;
+                } else if (g_disks.empty()) {
+                    message = "Disk: no images yet. Add one in the web console.";
+                    tone = p.warning;
+                } else {
+                    preset_prompt = "Disk: " + disk_label() + "   D change";
+                    message = preset_prompt.c_str();
+                    tone = ums_ticked(mask) ? p.text_secondary : p.text_disabled;
+                }
             } else if (!g_usb_presets.empty()) {
                 char buf[64];
                 std::snprintf(buf, sizeof(buf), "%d stored USB preset%s.  L to load.",

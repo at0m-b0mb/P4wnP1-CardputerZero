@@ -1,5 +1,5 @@
 [Unit]
-Description=@APP_DISPLAY_NAME@ auto-start gate timer
+Description=P4wnP1 auto-start gate timer
 
 [Timer]
 # Fire once, 8 seconds after the user session starts. By then the

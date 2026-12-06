@@ -42,8 +42,10 @@ void set_redaction(bool on);
 // the screen's own vocabulary rather than data about the device.
 std::string redact_ip(const std::string& value);
 
-// "AP HomeNetwork" -> "AP <ssid>". The mode is kept because it says what the
-// radio is doing; the name is the identifying part.
+// "AP_UP HomeNetwork" -> "AP_UP <ssid>". The mode (the engine's
+// WiFiStateMode name) is kept because it says what the radio is doing; the
+// name is the identifying part. A bare mode passes through; a value that does
+// not start with a known mode is treated as an SSID whole.
 //
 // Known non-identifying states ("idle", "unavailable", "") pass through: they
 // describe the subsystem, not a network.
@@ -59,6 +61,11 @@ std::string redact_name(const std::string& value, int index);
 std::string display_ip(const std::string& value);
 std::string display_wifi(const std::string& value);
 std::string display_name(const std::string& value, int index);
+// A bare SSID (the Network page's hotspot name, the network joined) and a
+// secret (its Wi-Fi password). Both replaced whole when redaction is on; a
+// QR built from the displayed values then carries no real credential either.
+std::string display_ssid(const std::string& value);
+std::string display_secret(const std::string& value);
 
 // The snapshot's "MODE ssid" in words: "STA_CONNECTED Home" reads
 // "connected to Home", "AP_UP P4wnP1" reads "hotspot P4wnP1". The engine's

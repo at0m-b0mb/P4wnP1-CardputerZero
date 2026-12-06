@@ -268,15 +268,115 @@ int main() {
         check(!reading.nm_known, "an unrunnable probe is recorded as NOT KNOWN");
         check(!reading.why.empty(), "...with the reason it could not be read");
 
-        // And the thing that makes it matter: were this collapsed into
-        // "not running", reconcile would plan a marker and no stop, and the
-        // panel would record a borrow it never made.
+        // Why it still matters. A failed probe cannot be told apart from
+        // "not running" once collapsed, and "not running" now plans NOTHING
+        // on arm -- no record, which is right, but also no stop. If
+        // NetworkManager is in fact up, a collapsed probe would leave it
+        // fighting the gadget with the panel none the wiser. So the safe
+        // behaviour is to refuse and say why, never to guess either way.
         Observed collapsed = reading.observed;
         collapsed.nm_running = false;
-        const Plan wrong = reconcile(collapsed);
-        check(wrong.contains(Step::WriteMarker) && !wrong.contains(Step::StopNetworkManager),
-              "...which collapsed would plan a marker with no stop");
+        const Plan guessed = reconcile(collapsed);
+        check(!guessed.contains(Step::WriteMarker) && !guessed.contains(Step::StopNetworkManager),
+              "...which collapsed would silently plan no stop at all");
+
+        const Outcome out = reconcile_now(fx, true);
+        check(!out.ok && out.unsupported, "...so reconcile_now refuses instead of guessing");
+        check(!exists(fx.marker_path), "...and records nothing");
+        check(out.failed_step == Step::Nothing, "...having started no step");
     }
+    {
+        // The case the planner change is for: NetworkManager down, not by us.
+        // Arm, then disarm. It must still be down afterwards.
+        FakeSystemctl sys;
+        sys.nm_running = false;
+        Effects fx;
+        fx.run = sys.runner();
+        fx.marker_path = temp_marker();
+
+        const Outcome arm = reconcile_now(fx, true);
+        check(arm.ok && !arm.changed, "arming over a stopped NetworkManager changes nothing");
+        check(!exists(fx.marker_path), "...and records no borrow");
+        const Outcome disarm = reconcile_now(fx, false);
+        check(disarm.ok && !disarm.changed, "...so disarming changes nothing either");
+        check(!sys.nm_running, "...and a NetworkManager we never stopped stays stopped");
+    }
+
+    std::printf("\n  what the screen says\n");
+    {
+        Outcome ok_changed; ok_changed.ok = true; ok_changed.changed = true;
+        check(custody_note(true, ok_changed) == "NetworkManager paused while this gadget is up.",
+              "a borrow is said as a pause");
+        check(custody_note(false, ok_changed) == "NetworkManager running again.",
+              "a hand-back is said as running again");
+        Outcome ok_quiet; ok_quiet.ok = true;
+        check(custody_note(true, ok_quiet).empty(), "nothing done, nothing said");
+
+        // Driven through the real apply(), so the failed step is the one the
+        // runtime records, not one the test made up.
+        FakeSystemctl sys;
+        Effects fx;
+        fx.run = sys.runner();
+        fx.marker_path = temp_marker();
+        reconcile_now(fx, true);
+        sys.start_fails = true;
+        const Outcome failed_start = reconcile_now(fx, false);
+        check(failed_start.failed_step == Step::StartNetworkManager, "a failed start is recorded as such");
+        check(custody_note(false, failed_start).find("did not restart") != std::string::npos,
+              "...and says networking did NOT come back");
+        check(custody_note(false, failed_start).find("left running") == std::string::npos,
+              "...never that Wi-Fi was left running");
+        std::remove(fx.marker_path.c_str());
+
+        FakeSystemctl refused;
+        refused.stop_fails_permission = true;
+        Effects fx2;
+        fx2.run = refused.runner();
+        fx2.marker_path = temp_marker();
+        const Outcome failed_stop = reconcile_now(fx2, true);
+        check(failed_stop.failed_step == Step::StopNetworkManager, "a refused stop is recorded as such");
+        check(custody_note(true, failed_stop).find("could not be paused") != std::string::npos,
+              "...and says the pause did not happen");
+        std::remove(fx2.marker_path.c_str());
+
+        Outcome unknown; unknown.ok = false; unknown.unsupported = true;
+        check(custody_note(true, unknown) == "Deployed. Networking left as it was.",
+              "a refused probe says nothing was touched");
+    }
+    {
+        // systemctl is never allowed to prompt.
+        FakeSystemctl sys;
+        Effects fx;
+        fx.run = sys.runner();
+        fx.marker_path = temp_marker();
+        reconcile_now(fx, true);
+        bool asked_quietly = false;
+        for (const auto& c : sys.calls) {
+            if (c.find("systemctl stop") == 0) {
+                asked_quietly = c.find("--no-ask-password") != std::string::npos;
+            }
+        }
+        check(asked_quietly, "stop is sent with --no-ask-password");
+        std::remove(fx.marker_path.c_str());
+    }
+
+#if defined(__linux__)
+    std::printf("\n  the real runner (Linux only)\n");
+    {
+        const Effects real = system_effects();
+        const CommandResult t = real.run({"true"});
+        check(t.ran && t.exit_code == 0, "a command that succeeds reads as success");
+        const CommandResult f = real.run({"sh", "-c", "echo out; echo err >&2; exit 3"});
+        check(f.ran && f.exit_code == 3, "an exit code comes back as given");
+        check(f.output == "out\nerr", "...with stdout and stderr both captured");
+        const CommandResult m = real.run({"p4wnp1-no-such-command"});
+        check(!m.ran, "a command that does not exist did not run");
+        // Nothing of ours leaks into the child: fd 3 and up are closed.
+        const CommandResult fdl = real.run({"sh", "-c", "ls /proc/self/fd | wc -l"});
+        check(fdl.ran && fdl.exit_code == 0 && std::atoi(fdl.output.c_str()) <= 4,
+              "the child inherits only stdin, stdout and stderr");
+    }
+#endif
 
     std::printf("\n%s\n",
                 failures == 0 ? "ALL CUSTODY RUNTIME CHECKS PASS" : "CUSTODY RUNTIME FAILURES PRESENT");

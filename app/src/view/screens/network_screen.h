@@ -36,6 +36,11 @@ int wifi_template_count();
 int ethernet_stored_count();
 bool network_ap_active();
 
+// The "Join this device" card: QR, Wi-Fi name, password, console address.
+// Q opens and closes it; while open, the page's other keys do nothing.
+bool network_join_card_open();
+void toggle_network_join_card(viewmodel::BaseViewModel& view_model);
+
 class NetworkScreen : public BaseScreen {
 public:
     NetworkScreen(viewmodel::BaseViewModel& view_model, app::AssetManager& assets);

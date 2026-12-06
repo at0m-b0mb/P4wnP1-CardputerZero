@@ -6,7 +6,7 @@
 set -uo pipefail
 deb="$(cd "$(dirname "${1:?path to the .deb}")" && pwd)/$(basename "$1")"
 cd "$(dirname "$0")"
-export P4E2E_DEVICE="${P4E2E_DEVICE:-at0m@10.0.0.100}"
+export P4E2E_DEVICE="${P4E2E_DEVICE:?set P4E2E_DEVICE=user@device}"
 if [ -z "${SSHPASS:-}" ]; then
   read -rs -p "Password for $P4E2E_DEVICE (not stored): " SSHPASS; echo
   export SSHPASS

@@ -48,7 +48,7 @@ case "$1" in
     # upgrade that eats your payloads is an upgrade nobody runs twice.
     for d in keymaps www helper legacy; do
         if [ -d "$PAYLOAD/$d" ]; then
-            rm -rf -- "$LIVE/$d"
+            rm -rf -- "${LIVE:?}/$d"
             cp -a "$PAYLOAD/$d" "$LIVE/$d"
         fi
     done
@@ -69,7 +69,28 @@ case "$1" in
         [ -f "$LIVE/db/init.db" ] || cp -a "$PAYLOAD/db/init.db" "$LIVE/db/init.db"
     fi
 
-    mkdir -p "$LIVE/ums"
+    # The two folders the engine lists and mounts images from. Making only
+    # ums/ left both missing, so mass storage had nothing to list, the web
+    # console said "no images" and neither UI can create one (the console's
+    # file API is confined away from here, on purpose). Found by the
+    # mass-storage check on a CardputerZero, 2026-12-06.
+    mkdir -p "$LIVE/ums/flashdrive" "$LIVE/ums/cdrom"
+
+    # One blank flash drive, ONCE, so "Mass storage" works out of the box. A
+    # sparse file costs nothing until the host writes to it. The marker keeps
+    # an owner who deleted it from getting it back on every upgrade. mkfs.vfat
+    # is in dosfstools, which Raspberry Pi OS ships for its boot partition;
+    # without it there is simply no starter drive.
+    SEED="$LIVE/ums/flashdrive/P4wnP1-drive.bin"
+    if [ ! -e "$LIVE/ums/.seeded" ] && [ ! -e "$SEED" ] && command -v mkfs.vfat >/dev/null 2>&1; then
+        if truncate -s 64M "$SEED" && mkfs.vfat -n P4WNP1 "$SEED" >/dev/null 2>&1; then
+            chmod 0644 "$SEED"
+            touch "$LIVE/ums/.seeded"
+            echo "p4wnp1-aloa: made a blank 64 MB USB drive image: $SEED"
+        else
+            rm -f "$SEED"
+        fi
+    fi
     [ -f "$PAYLOAD/VERSION" ] && cp -a "$PAYLOAD/VERSION" "$LIVE/VERSION"
     [ -d "$LIVE/www" ] && [ -f "$PAYLOAD/VERSION" ] && cp -a "$PAYLOAD/VERSION" "$LIVE/www/VERSION"
 
@@ -82,27 +103,19 @@ case "$1" in
     # attacker is the one who answers the prompt.
     mkdir -p /etc/p4wnp1
     chmod 0755 /etc/p4wnp1
-    if [ ! -f /etc/p4wnp1/initial.conf ]; then
-        SSID="P4wnP1-$(tr -dc 'A-Z0-9' < /dev/urandom | head -c 4)"
-        PSK="$(tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 20)"
-        umask 077
-        cat > /etc/p4wnp1/initial.conf <<CONF
-# Read by $LINK/scripts/firstboot-secure-defaults.sh on first boot.
-# Edit before first boot to customise; delete $LIVE/firstboot.done to force
-# the helper to re-run.
-#
-# Values are shell-quoted. If you edit them by hand, keep them quoted --
-# this file is sourced by the firstboot helper, as root. An unquoted
-# apostrophe aborted first boot on this project once, leaving a device with
-# no admin account at all.
-P4WNP1_INITIAL_SSID='$SSID'
-P4WNP1_INITIAL_PSK='$PSK'
-CONF
-        chmod 0600 /etc/p4wnp1/initial.conf
-        umask 022
-        echo "p4wnp1-aloa: generated per-device WiFi credentials in /etc/p4wnp1/initial.conf (0600)."
-        echo "             SSID $SSID -- read the file as root for the passphrase."
-    else
+    # No initial.conf is generated any more. It used to get a random SSID and
+    # passphrase, and this script printed the SSID and said to read the file
+    # for the passphrase -- but the engine never reads initial.conf. The access
+    # point's name comes from the template database and its key from the
+    # engine's PSK guard (/etc/p4wnp1/generated-ap.psk), so the owner was sent
+    # to a key no radio used. Worse, first boot copies initial.conf's SSID into
+    # the credentials it reports and into the panel's join QR code, which then
+    # named a network that does not exist. Without the file first boot falls
+    # back to the shipped name, the one the engine actually broadcasts.
+    #
+    # A file an operator wrote (first boot still reads it, e.g. for
+    # P4WNP1_PACKAGED) is left exactly as it is.
+    if [ -f /etc/p4wnp1/initial.conf ]; then
         echo "p4wnp1-aloa: /etc/p4wnp1/initial.conf already exists; leaving it alone."
     fi
 
@@ -114,13 +127,75 @@ CONF
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload || true
         systemctl enable P4wnP1.service >/dev/null 2>&1 || true
+        # An UPGRADE is different: prerm stopped a service that was running on
+        # a device already set up, and nothing else brings it back before the
+        # next reboot (the panel just says "No service"). $2 is the version
+        # being upgraded from; it is empty on a first install.
+        if [ -n "${2:-}" ]; then
+            systemctl start P4wnP1.service >/dev/null 2>&1 || true
+        fi
         [ -f /usr/lib/systemd/system/p4wnp1-firstboot.service ] && \
             systemctl enable p4wnp1-firstboot.service >/dev/null 2>&1 || true
+
+        # A FIRST install on a device whose USB controller is already in
+        # gadget mode (a UDC exists): the reason to wait for a reboot is gone,
+        # so start now, in boot order -- the engine, then first boot. Waiting
+        # left a freshly installed device with no engine, and the panel said
+        # "No service" until someone rebooted it. Without a UDC, the old
+        # advice stands (dtoverlay=dwc2, reboot) and nothing starts.
+        #
+        # `restart`, not `start`, for first boot: it is RemainAfterExit, and a
+        # copy that ran before an uninstall stays "active (exited)" in
+        # systemd's memory, so `start` would be a no-op and no admin password
+        # would ever be made. Its own ConditionPathExists=!firstboot.done
+        # keeps a device that has done it from doing it twice. On a package
+        # install it leaves root, host keys and accounts alone (it only makes
+        # the web console admin and the panel handoff), so it is safe with the
+        # owner connected.
+        if [ -z "${2:-}" ] && [ -n "$(ls -A /sys/class/udc 2>/dev/null)" ]; then
+            systemctl start P4wnP1.service >/dev/null 2>&1 || true
+            if [ -f /usr/lib/systemd/system/p4wnp1-firstboot.service ]; then
+                timeout 180 systemctl restart p4wnp1-firstboot.service >/dev/null 2>&1 || true
+            fi
+            echo "p4wnp1-aloa: started (this device's USB port is already in gadget mode)."
+        fi
+
+        # The panel's privileged half lives in this package (the store will
+        # not take root units in p4wnp1-panel). The handoff mirrors the token
+        # to the panel user and hands the first-boot creds down; enable --now
+        # fires it once at start, so a token already present syncs right away.
+        systemctl enable --now p4wnp1_panel-handoff.path >/dev/null 2>&1 || true
+        # And sync now: a running engine's token may be newer than the panel's
+        # copy (the path watch misses a token created anew). --no-block, since
+        # the unit waits up to 30s for a token that may not exist yet.
+        systemctl start --no-block p4wnp1_panel-handoff.service >/dev/null 2>&1 || true
+        # Auto-start the panel at login, only if the panel is installed. The
+        # panel's own postinst does the same when it arrives second.
+        if [ -x /usr/bin/p4wnp1_panel ]; then
+            systemctl --global enable p4wnp1_panel-gate.timer >/dev/null 2>&1 || true
+        fi
     fi
+
+    # The panel's NetworkManager-borrow record lives in /run/p4wnp1-panel,
+    # writable by the sudo group; tmpfiles makes it at every boot, this makes
+    # it now.
+    systemd-tmpfiles --create /usr/lib/tmpfiles.d/p4wnp1-panel.conf >/dev/null 2>&1 || true
+
+    # Pick up the drop-in that keeps NetworkManager off uap0, the sharing
+    # hotspot's interface. This changes no service state: a config RELOAD, not
+    # a restart (a restart would drop the wlan0 uplink), and it touches only an
+    # interface that exists while the hotspot is up.
+    nmcli general reload conf >/dev/null 2>&1 || true
 
     echo "p4wnp1-aloa: installed. NetworkManager was NOT disabled -- this package"
     echo "             borrows networking only while a mode is armed."
-    echo "             USB gadget mode needs 'dtoverlay=dwc2' in config.txt and a reboot."
+    if [ -z "$(ls -A /sys/class/udc 2>/dev/null)" ]; then
+        echo "             USB gadget mode needs 'dtoverlay=dwc2' in config.txt and a reboot."
+    fi
+    echo "             The web console's admin password is made on first boot and shown"
+    echo "             once on the panel (root: /root/INITIAL_CREDENTIALS.txt). The Wi-Fi"
+    echo "             key is the engine's own: the panel and the web console's WiFi"
+    echo "             page show it (root: /etc/p4wnp1/generated-ap.psk, once made)."
     ;;
 
   abort-upgrade|abort-remove|abort-deconfigure)

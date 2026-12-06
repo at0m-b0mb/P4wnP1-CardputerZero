@@ -11,3 +11,6 @@ engine/dist/
 
 # on-device E2E runs: frames pulled off the device, regenerated every run
 tools/device-e2e/out/
+
+# the engine bundled into the panel package by build-deb.sh, regenerated each build
+app/packaging/engine/

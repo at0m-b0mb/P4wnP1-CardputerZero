@@ -6,6 +6,8 @@
 
 #include "creds_source.h"
 
+#include <sys/stat.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -108,11 +110,25 @@ FirstRunCreds read_firstrun_creds(const std::string& path) {
     return parse_firstrun_creds(buffer.str());
 }
 
-bool acknowledge_firstrun(std::string* error) {
-    // Drop the panel's own copy first. Best-effort: if it is already gone that
-    // is success, not failure.
-    std::remove(default_firstrun_creds_path().c_str());
+bool firstrun_acknowledged() {
+    struct stat st {};
+    return ::stat(default_firstrun_ack_path().c_str(), &st) == 0;
+}
 
+bool pending_firstrun_creds(const std::string& path) {
+    // Acknowledged and waiting for the root helper to shred the copy is not
+    // "waiting to be seen": it was seen.
+    return !firstrun_acknowledged() && !read_firstrun_creds(path).web_pass.empty();
+}
+
+bool acknowledge_firstrun(std::string* error) {
+    // Only the marker. The per-user copy is the root helper's to SHRED
+    // (panel-handoff.sh: shred_or_rm on the copy once it sees this marker).
+    // This used to std::remove() the copy first, which left the helper
+    // nothing to shred -- a plain unlink leaves the bytes on the card -- and
+    // if the marker then failed to write, the copy was gone while the root
+    // original survived to be copied down again.
+    //
     // Write the marker the root helper watches for. Its mere existence is the
     // signal, so the contents are only a human-readable note.
     const std::string ack_path = default_firstrun_ack_path();

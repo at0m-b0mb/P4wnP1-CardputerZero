@@ -27,6 +27,9 @@
 #define APP_SOURCE_ASSETS_ROOT "assets"
 #endif
 
+#include <cstdlib>
+#include <string>
+
 namespace app {
 namespace {
 
@@ -48,7 +51,6 @@ std::filesystem::path weakly_canonical_path(const std::filesystem::path& path) {
     return ec ? path.lexically_normal() : canonical;
 }
 
-#if !USE_DESKTOP
 const lv_font_t* fallback_font(uint32_t size) {
     if (size <= 10) {
         return &lv_font_montserrat_10;
@@ -73,7 +75,6 @@ const lv_font_t* fallback_font(uint32_t size) {
     }
     return &lv_font_montserrat_28;
 }
-#endif
 
 } // namespace
 
@@ -169,9 +170,24 @@ lv_font_t* AssetManager::load_font(const std::filesystem::path& file_name, uint3
 
 lv_font_t* AssetManager::load_standard_font(uint32_t size, StandardFontWeight weight) {
 #if USE_DESKTOP
-    LV_UNUSED(size);
-    LV_UNUSED(weight);
-    return nullptr;
+    // The device draws in Noto Sans CJK, whose line box is taller than the
+    // built-in Montserrat; a simulator without it hid every overlap that only
+    // showed on the board. P4WNP1_FONT_DIR points at a copy of the device's
+    // two .ttc files (not shipped: they are the OS's, and 37 MB).
+    const char* dir = std::getenv("P4WNP1_FONT_DIR");
+    if (!dir || !dir[0]) {
+        LV_UNUSED(size);
+        LV_UNUSED(weight);
+        return nullptr;
+    }
+    const std::string path = std::string(dir) + (weight == StandardFontWeight::Regular
+                                                     ? "/NotoSansCJK-Regular.ttc"
+                                                     : "/NotoSansCJK-Medium.ttc");
+    auto* font = load_font(path, size);
+    if (font) {
+        font->fallback = fallback_font(size);
+    }
+    return font;
 #else
     const char* path = weight == StandardFontWeight::Regular
                            ? kNotoSansCjkRegular

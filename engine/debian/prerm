@@ -14,7 +14,16 @@ case "$1" in
         systemctl stop P4wnP1.service >/dev/null 2>&1 || true
         if [ "$1" = "remove" ] || [ "$1" = "deconfigure" ]; then
             systemctl disable P4wnP1.service >/dev/null 2>&1 || true
+            # Stopped as well as disabled: it is RemainAfterExit, so a copy
+            # that ran stays "active (exited)" after its unit file is gone,
+            # and a later reinstall's `start` would do nothing -- no admin
+            # password, no engine setup, until the next reboot.
+            systemctl stop p4wnp1-firstboot.service >/dev/null 2>&1 || true
             systemctl disable p4wnp1-firstboot.service >/dev/null 2>&1 || true
+            # The panel's privileged half goes with this package.
+            systemctl stop p4wnp1_panel-sharehotspot.service >/dev/null 2>&1 || true
+            systemctl disable --now p4wnp1_panel-handoff.path >/dev/null 2>&1 || true
+            systemctl --global disable p4wnp1_panel-gate.timer >/dev/null 2>&1 || true
         fi
     fi
 
@@ -22,7 +31,15 @@ case "$1" in
     # The panel's own prerm does this too, but the two packages can be removed
     # in either order and whichever goes first must not leave the device
     # without networking. Doing it twice is harmless; doing it never is not.
-    if [ -x /usr/bin/p4wnp1_panel ]; then
+    #
+    # Only on a real removal. An engine UPGRADE leaves the panel installed and
+    # running, with a mode armed on purpose; handing NetworkManager back there
+    # restarted it behind the panel's back on every upgrade, and the panel then
+    # believed it still held networking it no longer had. The panel is still
+    # there to disarm, so nothing is stranded.
+    if [ "$1" = upgrade ]; then
+        :
+    elif [ -x /usr/bin/p4wnp1_panel ]; then
         /usr/bin/p4wnp1_panel --restore-networking || true
     elif [ -f /run/p4wnp1-panel/networkmanager-borrowed ]; then
         # The panel is already gone and the marker is still here, so start

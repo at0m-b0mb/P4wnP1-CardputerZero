@@ -12,6 +12,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <cstdio>
 #include <fstream>
 #include <sstream>
 #include <utility>
@@ -36,6 +37,50 @@ std::string trimmed(std::string value) {
 }
 
 } // namespace
+
+std::string bluetooth_address_text(const std::string& encoded) {
+    // Standard and URL-safe alphabets both, padding optional: whichever the
+    // bridge chooses, a 6-byte address is 8 characters.
+    const auto value = [](char c) -> int {
+        if (c >= 'A' && c <= 'Z') return c - 'A';
+        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+        if (c >= '0' && c <= '9') return c - '0' + 52;
+        if (c == '+' || c == '-') return 62;
+        if (c == '/' || c == '_') return 63;
+        return -1;
+    };
+    std::string bytes;
+    unsigned int acc = 0;
+    int bits = 0;
+    bool ok = !encoded.empty();
+    for (const char c : encoded) {
+        if (c == '=') {
+            break;
+        }
+        const int v = value(c);
+        if (v < 0) {
+            ok = false;
+            break;
+        }
+        acc = (acc << 6) | static_cast<unsigned int>(v);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            bytes.push_back(static_cast<char>((acc >> bits) & 0xFF));
+        }
+    }
+    if (!ok || bytes.size() != 6) {
+        return encoded;  // not a 6-byte address: show what came, not a guess
+    }
+    std::string text;
+    char part[4];
+    for (std::size_t i = 0; i < bytes.size(); ++i) {
+        std::snprintf(part, sizeof(part), "%s%02X", i ? ":" : "",
+                      static_cast<unsigned char>(bytes[i]));
+        text += part;
+    }
+    return text;
+}
 
 RpcClient::RpcClient(std::string base_url, std::string token_path)
     : base_url_(std::move(base_url)), token_path_(std::move(token_path)) {
@@ -110,7 +155,8 @@ RpcResult RpcClient::call(const std::string& method, const std::string& json_bod
     return result;
 }
 
-DeployOutcome RpcClient::deploy_gadget(const std::vector<std::string>& enabled_keys) {
+DeployOutcome RpcClient::deploy_gadget(const std::vector<std::string>& enabled_keys,
+                                       const UmsDisk* disk) {
     DeployOutcome outcome;
 
     // Read first. The gadget message is not ours to reconstruct.
@@ -140,6 +186,18 @@ DeployOutcome RpcClient::deploy_gadget(const std::vector<std::string>& enabled_k
 
     // See the header: this is forced, not carried.
     gs["enabled"] = true;
+
+    // The disk is chosen on the Cable page, so it is written, not carried --
+    // but only when mass storage is actually going out with this deploy.
+    if (disk) {
+        bool ums = false;
+        for (const auto& key : enabled_keys) {
+            ums = ums || key == "use_UMS";
+        }
+        if (ums) {
+            gs["ums_settings"] = {{"file", disk->file}, {"cdrom", disk->cdrom}};
+        }
+    }
 
     outcome.sent_body = gs.dump();
     const RpcResult deployed = call("DeployGadgetSetting", outcome.sent_body);
@@ -243,20 +301,26 @@ StatusSnapshot RpcClient::fetch_status() {
     // Each read stands alone. A device whose Wi-Fi subsystem is unavailable --
     // which P4wnP1 reports on some hardware -- should still show its USB and
     // network state rather than a blank screen.
-    if (const RpcResult r = call("GetDeployedGadgetSetting"); r.ok) {
-        parse_gadget_settings(r.body, snapshot);
-    }
-    if (const RpcResult r = call("GetAllDeployedEthernetInterfaceSettings"); r.ok) {
-        parse_ethernet_interfaces(r.body, snapshot);
-    }
-    if (const RpcResult r = call("GetWiFiState"); r.ok) {
-        parse_wifi_state(r.body, snapshot);
-    }
-    if (const RpcResult r = call("GetDeployedTriggerActionSet"); r.ok) {
-        parse_trigger_actions(r.body, snapshot);
-    }
-    if (const RpcResult r = call("HIDGetRunningScriptJobs"); r.ok) {
-        parse_running_jobs(r.body, snapshot);
+    //
+    // But a refusal and silence are different. When nothing answered at all
+    // (r.error set), the next four calls would each wait out the same
+    // timeout: a wedged engine cost ~6 s of frozen UI on every 5 s poll.
+    using Parser = bool (*)(const std::string&, StatusSnapshot&);
+    static const std::pair<const char*, Parser> kReads[] = {
+        {"GetDeployedGadgetSetting", parse_gadget_settings},
+        {"GetAllDeployedEthernetInterfaceSettings", parse_ethernet_interfaces},
+        {"GetWiFiState", parse_wifi_state},
+        {"GetDeployedTriggerActionSet", parse_trigger_actions},
+        {"HIDGetRunningScriptJobs", parse_running_jobs},
+    };
+    for (const auto& [method, parse] : kReads) {
+        const RpcResult r = call(method);
+        if (!r.error.empty()) {
+            break;
+        }
+        if (r.ok) {
+            parse(r.body, snapshot);
+        }
     }
 
     return snapshot;
@@ -329,6 +393,13 @@ ActionOutcome RpcClient::deploy_loadout(const std::string& name) {
 
 ActionOutcome RpcClient::set_startup_loadout(const std::string& name) {
     return msg_action("SetStartupMasterTemplate", name, "the service would not set it");
+}
+
+ActionOutcome RpcClient::clear_startup_loadout() {
+    nlohmann::json body;
+    body["msg"] = "";
+    return outcome_of(call("SetStartupMasterTemplate", body.dump()),
+                      "the service would not clear it");
 }
 
 ActionOutcome RpcClient::delete_loadout(const std::string& name) {
@@ -473,16 +544,13 @@ RpcClient::BluetoothInfo RpcClient::fetch_bluetooth_info() {
     info.available = doc.value("is_available", false);
     info.name = doc.value("name", std::string{});
 
-    // The address comes as base64-encoded bytes. For display we decode and
-    // format as colon-separated hex. If decoding fails we show nothing.
+    // `address` is proto bytes, which the engine's JSON bridge (protojson)
+    // sends as base64: "uCfr/xI0" rather than B8:27:EB:FF:12:34. Shown raw it
+    // was meaningless; decoded it is the address an operator pairs against.
+    // The engine has already put the bytes in display order (btmgmt reverses
+    // the kernel's little-endian form).
     if (auto it = doc.find("address"); it != doc.end() && it->is_string()) {
-        const std::string& raw = it->get_ref<const std::string&>();
-        // The JSON bridge encodes proto bytes as base64. For the 6-byte MAC
-        // that is 8 characters. Decode inline rather than pulling a library.
-        // If the field is already hex or unreadable, skip silently.
-        if (raw.size() >= 2) {
-            info.address_hex = raw;  // show raw if we cannot decode
-        }
+        info.address_hex = bluetooth_address_text(it->get_ref<const std::string&>());
     }
 
     if (auto cs = doc.find("current_settings"); cs != doc.end() && cs->is_object()) {
@@ -538,6 +606,54 @@ ActionOutcome RpcClient::db_restore(const std::string& name) {
 // ---------------------------------------------------------------------------
 // Stored USB settings
 // ---------------------------------------------------------------------------
+
+Listing RpcClient::list_ums_images(bool cdrom) {
+    const RpcResult r = call(cdrom ? "ListUmsImageCdrom" : "ListUmsImageFlashdrive");
+    if (!r.ok) {
+        return {};
+    }
+    return parse_string_array(r.body);
+}
+
+bool RpcClient::deployed_functions(std::vector<std::string>& on) {
+    const RpcResult r = call("GetDeployedGadgetSetting");
+    if (!r.ok) {
+        return false;
+    }
+    const nlohmann::json gs = nlohmann::json::parse(r.body, nullptr, false);
+    if (gs.is_discarded() || !gs.is_object()) {
+        return false;
+    }
+    on.clear();
+    for (auto it = gs.begin(); it != gs.end(); ++it) {
+        if (it.key().rfind("use_", 0) == 0 && it->is_boolean() && it->get<bool>()) {
+            on.push_back(it.key());
+        }
+    }
+    return true;
+}
+
+bool RpcClient::deployed_ums(UmsDisk& disk) {
+    const RpcResult r = call("GetDeployedGadgetSetting");
+    if (!r.ok) {
+        return false;
+    }
+    const nlohmann::json gs = nlohmann::json::parse(r.body, nullptr, false);
+    if (gs.is_discarded() || !gs.is_object()) {
+        return false;
+    }
+    disk = UmsDisk{};
+    const auto it = gs.find("ums_settings");
+    if (it != gs.end() && it->is_object()) {
+        if (it->contains("file") && (*it)["file"].is_string()) {
+            disk.file = (*it)["file"].get<std::string>();
+        }
+        if (it->contains("cdrom") && (*it)["cdrom"].is_boolean()) {
+            disk.cdrom = (*it)["cdrom"].get<bool>();
+        }
+    }
+    return true;
+}
 
 Listing RpcClient::list_stored_usb_settings() {
     const RpcResult r = call("ListStoredUSBSettings");

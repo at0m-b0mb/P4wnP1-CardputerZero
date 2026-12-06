@@ -38,12 +38,31 @@ const char* name(Step s) {
 
 int main() {
     std::printf("Network custody\n\n  the exhaustive table\n");
+    // The expected plan for every input, written out. Printing the table and
+    // asserting nothing (as this did) let a wrong row through: arming with
+    // NetworkManager already down recorded a borrow, and the next disarm
+    // started a service the operator had stopped on purpose.
+    struct Row {
+        bool marker, nm_up, armed;
+        Step expect[2];
+        int count;
+    };
+    const Row rows[8] = {
+        {false, false, false, {Step::Nothing, Step::Nothing}, 0},
+        {false, false, true,  {Step::Nothing, Step::Nothing}, 0},  // not ours to borrow
+        {false, true,  false, {Step::Nothing, Step::Nothing}, 0},
+        {false, true,  true,  {Step::WriteMarker, Step::StopNetworkManager}, 2},
+        {true,  false, false, {Step::StartNetworkManager, Step::ClearMarker}, 2},
+        {true,  false, true,  {Step::Nothing, Step::Nothing}, 0},
+        {true,  true,  false, {Step::ClearMarker, Step::Nothing}, 1},
+        {true,  true,  true,  {Step::StopNetworkManager, Step::Nothing}, 1},
+    };
     std::printf("    marker  nm_up  want_armed | plan\n");
-    for (int bits = 0; bits < 8; ++bits) {
+    for (const Row& row : rows) {
         Observed o;
-        o.marker_present = bits & 4;
-        o.nm_running     = bits & 2;
-        o.want_armed     = bits & 1;
+        o.marker_present = row.marker;
+        o.nm_running     = row.nm_up;
+        o.want_armed     = row.armed;
 
         const Plan plan = reconcile(o);
         std::printf("      %d       %d        %d       | ",
@@ -54,8 +73,16 @@ int main() {
         for (int i = 0; i < plan.count; ++i) {
             std::printf("%s%s", i ? ", " : "", name(plan.steps[i]));
         }
-        std::printf("\n");
+        bool same = plan.count == row.count;
+        for (int i = 0; same && i < row.count; ++i) {
+            same = plan.steps[i] == row.expect[i];
+        }
+        std::printf("%s\n", same ? "" : "   <-- WRONG");
+        if (!same) {
+            ++failures;
+        }
     }
+    check(failures == 0, "every row of the table is the plan it should be");
 
     std::printf("\n  the safety property, over every input\n");
     {
@@ -93,6 +120,14 @@ int main() {
         Observed o; o.marker_present = true; o.nm_running = false; o.want_armed = false;
         check(reconcile(o).contains(Step::StartNetworkManager),
               "uninstalling while armed still hands networking back");
+    }
+    {
+        // Arming against a NetworkManager someone else already stopped: no
+        // stop is needed, so no debt may be recorded either. A marker here
+        // is what made a later disarm START it.
+        Observed o; o.marker_present = false; o.nm_running = false; o.want_armed = true;
+        check(!reconcile(o).contains(Step::WriteMarker),
+              "arming over a stopped NetworkManager records no borrow");
     }
     {
         // Someone else stopped NetworkManager. Not ours to restore.

@@ -10,6 +10,7 @@
 #include "base_widget.h"
 
 #include <array>
+#include <cstddef>
 
 namespace app {
 class AssetManager;
@@ -26,6 +27,10 @@ public:
     HelpPopup(lv_obj_t* parent,
               viewmodel::BaseViewModel& view_model,
               app::AssetManager& assets);
+
+    // The most rows any page's help table has. help_popup.cpp checks every
+    // table against it at compile time.
+    static constexpr std::size_t kMaxRows = 6;
 
     void build() override;
     void show(model::AppPage page);
@@ -50,7 +55,10 @@ private:
     lv_obj_t* title_{nullptr};
     lv_obj_t* page_badge_{nullptr};
     lv_obj_t* footer_{nullptr};
-    std::array<RowWidgets, 5> rows_{};
+    lv_obj_t* rows_box_{nullptr};
+    // As many rows as the longest page table (Network has six). It held five,
+    // so the sixth -- Network's "Y / N" -- was silently never drawn.
+    std::array<RowWidgets, kMaxRows> rows_{};
 };
 
 } // namespace view::widgets

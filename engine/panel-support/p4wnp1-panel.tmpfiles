@@ -1,0 +1,5 @@
+# Installed by p4wnp1-aloa. Where the panel records that it has borrowed
+# NetworkManager while a USB network mode is armed. The panel runs as the
+# launcher's user, so the sudo group may write here; root (prerm,
+# --restore-networking) reads the record to hand networking back.
+d /run/p4wnp1-panel 0770 root sudo -

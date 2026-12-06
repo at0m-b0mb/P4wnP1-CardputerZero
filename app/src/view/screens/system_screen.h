@@ -25,13 +25,15 @@ enum class SystemAction {
     DBBackup,
     AutoStart,
     Hotspot,
+    Sharing,       // the hotspot's "Share internet" setting; off = local only
     BootDefault,
     DBRestore,
     Reboot,
     Shutdown,
+    Uninstall,     // remove P4wnP1 entirely; asks twice
 };
 
-constexpr int kSystemActionRows = 8;
+constexpr int kSystemActionRows = 10;
 
 // Arm the confirm band for the row under the cursor. Identify needs no
 // confirmation and runs immediately, because blinking an LED is not a thing

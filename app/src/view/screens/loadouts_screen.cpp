@@ -8,6 +8,7 @@
 
 #include "asset_manager.h"
 #include "bindings.h"
+#include "cable_screen.h"
 #include "redact.h"
 #include "rpc_client.h"
 #include "token_source.h"
@@ -87,7 +88,7 @@ void arm_loadout_action(viewmodel::BaseViewModel& view_model, LoadoutAction acti
 void confirm_loadout_action(viewmodel::BaseViewModel& view_model) {
     const std::string name = selected_name(view_model);
     if (name.empty()) {
-        g_message = "nothing selected";
+        g_message = "Nothing selected.";
         g_pending = LoadoutAction::None;
         view_model.set_deploy_state(4);
         return;
@@ -101,7 +102,12 @@ void confirm_loadout_action(viewmodel::BaseViewModel& view_model) {
         case LoadoutAction::Deploy:
             out = client.deploy_loadout(name);
             if (out.ok) {
-                g_message = "Applied " + name + ". USB and networking changed.";
+                // A loadout carries a USB gadget, so networking custody has
+                // to follow it exactly as it follows a Cable-page deploy.
+                const AfterDeploy after = reconcile_network_after_deploy(client);
+                g_message = after.note.empty()
+                                ? "Applied " + name + ". USB and networking changed."
+                                : after.note;
             }
             break;
         case LoadoutAction::SetStartup:
@@ -200,7 +206,7 @@ void LoadoutsScreen::render() {
         auto* why = lv_label_create(content_);
         lv_label_set_text(why,
                           answered
-                              ? "The service answered and has none saved. Save one from the web UI."
+                              ? "None saved yet. Save one in the web console."
                               : "The service did not answer, so what is stored is unknown.");
         lv_obj_set_style_text_font(why, face(f_note), 0);
         lv_obj_set_style_text_color(why, p.text_disabled, 0);
@@ -212,7 +218,7 @@ void LoadoutsScreen::render() {
 
     // --- header: how many, and which one boots -----------------------------
     char head[48];
-    std::snprintf(head, sizeof(head), "%d loadouts", static_cast<int>(g_loadouts.size()));
+    std::snprintf(head, sizeof(head), "%d loadout%s", static_cast<int>(g_loadouts.size()), g_loadouts.size() == 1 ? "" : "s");
     auto* caption = lv_label_create(content_);
     lv_label_set_text(caption, head);
     lv_obj_set_style_text_font(caption, face(f_label), 0);

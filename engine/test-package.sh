@@ -66,7 +66,7 @@ DEB=$(ls -t /deb/p4wnp1-aloa_*_arm64.deb | head -1)
 # test had no systemctl, skipped the check, and reported a clean run with the
 # one assertion that matters never executed.
 NM_STATE=unavailable
-apt-get install -y -qq --no-install-recommends systemd network-manager >/dev/null 2>&1 || true
+apt-get install -y -qq --no-install-recommends systemd network-manager dosfstools >/dev/null 2>&1 || true
 if command -v systemctl >/dev/null 2>&1 && [ -f /usr/lib/systemd/system/NetworkManager.service ]; then
     systemctl enable NetworkManager >/dev/null 2>&1 || true
     NM_BEFORE=$(systemctl is-enabled NetworkManager 2>/dev/null || echo unknown)
@@ -83,22 +83,152 @@ echo "== install =="
 apt-get install -y -qq "$DEB" >/tmp/install.log 2>&1 || { echo "INSTALL FAILED"; tail -30 /tmp/install.log; exit 1; }
 
 check "binaries installed"                 '[ -x /usr/local/bin/P4wnP1_service ] && [ -x /usr/local/bin/P4wnP1_cli ]'
-check "updater shipped too"                '[ -x /usr/local/bin/p4wnp1-update ]'
+# An in-place update on a package install shadows apt's units from
+# /etc/systemd/system forever. So the updater is shipped only if it refuses.
+if [ -x /usr/local/bin/p4wnp1-update ]; then
+    UPD_OUT=$(/usr/local/bin/p4wnp1-update --file /nonexistent 2>&1); UPD_RC=$?
+    check "the shipped updater refuses a package install" '[ "$UPD_RC" -ne 0 ] && echo "$UPD_OUT" | grep -q "apt"'
+else
+    ok "no updater shipped that would overwrite apt's files"
+fi
+no    "nothing installed into /etc/systemd/system" '[ -e /etc/systemd/system/P4wnP1.service ]'
 check "pristine payload present"           '[ -d /usr/share/p4wnp1-aloa/payload/keymaps ]'
 check "live tree seeded"                   '[ -d /var/lib/p4wnp1/keymaps ] && [ -d /var/lib/p4wnp1/HIDScripts ]'
 check "/usr/local/P4wnP1 is a symlink"     '[ -L /usr/local/P4wnP1 ]'
 check "symlink points at /var/lib/p4wnp1"  '[ "$(readlink /usr/local/P4wnP1)" = /var/lib/p4wnp1 ]'
 check "hardcoded PATH_ROOT resolves"       '[ -d /usr/local/P4wnP1/keymaps ]'
 check "ums/ exists for the operator"       '[ -d /var/lib/p4wnp1/ums ]'
+# Both folders the engine lists from: without them mass storage had nothing
+# to offer and no UI could make anything (found on the device, 2026-12-06).
+check "both image folders exist"           '[ -d /var/lib/p4wnp1/ums/flashdrive ] && [ -d /var/lib/p4wnp1/ums/cdrom ]'
+check "a starter drive image was made"     '[ -s /var/lib/p4wnp1/ums/flashdrive/P4wnP1-drive.bin ]'
+check "...and it is a FAT filesystem"      'head -c 512 /var/lib/p4wnp1/ums/flashdrive/P4wnP1-drive.bin | od -An -c | grep -q "F   A   T"'
+check "...under the name the engine allows" 'ls /var/lib/p4wnp1/ums/flashdrive | grep -qx "P4wnP1-drive.bin"'
 check "unit installed"                     '[ -f /usr/lib/systemd/system/P4wnP1.service ]'
-check "credentials generated"              '[ -f /etc/p4wnp1/initial.conf ]'
-check "credentials are 0600"               '[ "$(stat -c %a /etc/p4wnp1/initial.conf)" = 600 ]'
-check "credentials carry a PSK"            'grep -q "P4WNP1_INITIAL_PSK=" /etc/p4wnp1/initial.conf'
+# The engine never read the SSID and key postinst used to generate here, and
+# first boot put that SSID in the join QR: a network that did not exist.
+no    "no unused Wi-Fi name/key generated"  '[ -e /etc/p4wnp1/initial.conf ]'
+no    "postinst sends nobody to initial.conf" 'grep -q "initial.conf (0600)" /tmp/install.log'
+check "postinst names the real Wi-Fi key"  'grep -q "generated-ap.psk" /tmp/install.log'
+# share-hotspot's pgrep/pkill/ps/sysctl; procps is not Essential.
+check "procps is a dependency"             'dpkg-query -W -f="\${Depends}" p4wnp1-aloa | grep -qw procps'
+# Auto-start is global; only the panel's users (sudo) may get a panel.
+check "auto-start gated on the sudo group" 'grep -qx "ConditionGroup=sudo" /usr/lib/systemd/user/p4wnp1_panel-gate.service'
 check "VERSION recorded"                   '[ -s /var/lib/p4wnp1/VERSION ]'
+# The engine starts dnsmasq itself, per interface. The `dnsmasq` package would
+# also enable a system DNS server on 0.0.0.0:53 -- on the owner's home LAN.
+check "dnsmasq binary present for the engine" '[ -x /usr/sbin/dnsmasq ]'
+no    "no system dnsmasq.service pulled in"   '[ -e /usr/lib/systemd/system/dnsmasq.service ] || [ -e /lib/systemd/system/dnsmasq.service ]'
 
-# The shared-default mistake, asserted rather than assumed: the PSK must differ
-# from anything shipped, so it cannot have come out of the package.
-no    "PSK is not a fixed shipped string"  'grep -rq "$(sed -n "s/.*P4WNP1_INITIAL_PSK=.\(.*\).$/\1/p" /etc/p4wnp1/initial.conf)" /usr/share/p4wnp1-aloa/payload/'
+# "Share internet": two oneshot units with the choice baked in, startable by
+# the sudo group and nothing more. The panel must never get a way to hand root
+# an argument, so the ExecStart lines are fixed and the grant is `start` only.
+# (The netfilter behaviour itself is engine/test-share-hotspot.sh.)
+U=/usr/lib/systemd/system
+R=/usr/share/polkit-1/rules.d/60-p4wnp1-panel.rules
+check "share unit runs 'sharing on', fixed"    'grep -qx "ExecStart=/usr/lib/p4wnp1-aloa/share-hotspot sharing on" $U/p4wnp1_panel-sharehotspot-share.service'
+check "local-only unit runs 'sharing off'"     'grep -qx "ExecStart=/usr/lib/p4wnp1-aloa/share-hotspot sharing off" $U/p4wnp1_panel-sharehotspot-localonly.service'
+no    "setting units never stay active"        'grep -q "^RemainAfterExit" $U/p4wnp1_panel-sharehotspot-share.service $U/p4wnp1_panel-sharehotspot-localonly.service'
+check "polkit names both setting units"        'grep -q "p4wnp1_panel-sharehotspot-share.service" $R && grep -q "p4wnp1_panel-sharehotspot-localonly.service" $R'
+check "status reports the setting"             '/usr/lib/p4wnp1-aloa/share-hotspot status | grep -x "sharing=yes"'
+
+
+echo
+echo "== the panel handoff: sudo group only, and never root on a user's path =="
+# The handoff runs as root on files inside each user's ~/.config. It used to
+# shred a symlinked firstrun-creds' TARGET (/etc/shadow), plant a token through
+# a symlinked config dir, and hang on a FIFO; and it gave the admin token to
+# every account. Each attack is staged by the user it belongs to.
+HO=/usr/lib/p4wnp1-aloa/panel-handoff
+useradd -m -u 1500 -G sudo owner  2>/dev/null || true
+useradd -m -u 1501 guest          2>/dev/null || true
+useradd -m -u 1502 -G sudo second 2>/dev/null || true
+as() { u="$1"; shift; runuser -u "$u" -- sh -c "$*"; }
+# Homes are written ~user, not spelled out: scan-privacy.sh treats any literal
+# home path as personal, and these accounts exist only in this container.
+P=.config/p4wnp1_panel
+mkdir -p /run/p4wnp1 && ( umask 077; echo tok-1 > /run/p4wnp1/local.token )
+( umask 077; printf 'web_user=admin\nweb_pass=Sekrit1\nerase=/root/erase-me\n' > /var/lib/p4wnp1/firstboot-creds )
+echo plaintext > /root/erase-me
+timeout 60 "$HO"
+check "token reaches the sudo user"        'grep -qx tok-1 ~owner/$P/token'
+check "...0600, owned by them"             '[ "$(stat -c %a:%U ~owner/$P/token)" = 600:owner ]'
+check "config dir is theirs, 0700"         '[ "$(stat -c %a:%U ~owner/$P)" = 700:owner ]'
+check "first-run creds copied down, 0600"  'grep -q web_pass=Sekrit1 ~owner/$P/firstrun-creds && [ "$(stat -c %a:%U ~owner/$P/firstrun-creds)" = 600:owner ]'
+no    "...without root's erase= list"      'grep -q erase= ~owner/$P/firstrun-creds'
+no    "a non-sudo account gets no token"   '[ -e ~guest/$P/token ]'
+no    "...and no first-run password"       '[ -e ~guest/$P/firstrun-creds ]'
+echo tok-2 > /run/p4wnp1/local.token
+timeout 60 "$HO"
+check "a rotated token is mirrored"        'grep -qx tok-2 ~owner/$P/token'
+# A non-sudo account cannot acknowledge (erase) the owner's password.
+as guest "mkdir -p ~/$P && touch ~/$P/firstrun-ack"
+timeout 60 "$HO"
+check "a non-sudo ack erases nothing"      '[ -f /var/lib/p4wnp1/firstboot-creds ] && [ -f /root/erase-me ]'
+# A sudo user's ack, with firstrun-creds a symlink to a root-only file.
+echo precious > /etc/victim && chmod 600 /etc/victim
+as second "mkdir -p ~/$P && ln -sf /etc/victim ~/$P/firstrun-creds && touch ~/$P/firstrun-ack"
+timeout 60 "$HO"
+check "a symlinked copy's TARGET survives" 'grep -qx precious /etc/victim'
+no    "...the link itself is gone"         '[ -L ~second/$P/firstrun-creds ]'
+no    "the ack marker is removed"          '[ -e ~second/$P/firstrun-ack ]'
+no    "root's original is erased"          '[ -e /var/lib/p4wnp1/firstboot-creds ]'
+no    "...and every erase= path"           '[ -e /root/erase-me ]'
+no    "other users' copies go with it"     '[ -e ~owner/$P/firstrun-creds ]'
+check "the token stays"                    'grep -qx tok-2 ~owner/$P/token'
+# The config dir a symlink into a root directory: no token planted there.
+mkdir -p /etc/victim.d
+as second "rm -rf ~/$P && ln -s /etc/victim.d ~/$P"
+timeout 60 "$HO"
+check "nothing planted through a symlinked dir" '[ -z "$(ls -A /etc/victim.d)" ]'
+# FIFOs where the handoff reads and erases: one user cannot stall the unit.
+( umask 077; printf 'web_user=admin\nweb_pass=Again2\n' > /var/lib/p4wnp1/firstboot-creds )
+as owner "rm -f ~/$P/token ~/$P/firstrun-creds && mkfifo ~/$P/token ~/$P/firstrun-creds && touch ~/$P/firstrun-ack"
+T0=$(date +%s); timeout 120 "$HO"; HO_RC=$?; T1=$(date +%s)
+check "FIFOs do not hang the handoff"      '[ "$HO_RC" -eq 0 ] && [ $((T1 - T0)) -lt 30 ]'
+check "the token replaced the FIFO"        '[ -f ~owner/$P/token ] && grep -qx tok-2 ~owner/$P/token'
+as second "rm -f ~/$P"
+
+echo
+echo "== first boot on a package install leaves the OS alone =="
+# The helper used to treat every install like our flashed image: a new root
+# password and new SSH host keys. On a CardputerZero that the owner set up, the
+# first thing they met was ssh refusing a "changed" host key. So: give root a
+# password and the OS a host key, run the helper exactly as its unit does, and
+# compare. Then the positive control -- the image path still rotates both --
+# so these checks are known to be able to fail.
+apt-get install -y -qq --no-install-recommends openssh-client >/dev/null 2>&1 || true
+FB=/usr/local/P4wnP1/scripts/firstboot-secure-defaults.sh
+if [ -x "$FB" ] && command -v ssh-keygen >/dev/null 2>&1; then
+    echo 'root:owner-chose-this' | chpasswd
+    mkdir -p /etc/ssh /boot/firmware
+    rm -f /etc/ssh/ssh_host_*
+    ssh-keygen -q -t ed25519 -N '' -f /etc/ssh/ssh_host_ed25519_key
+    echo 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleOnlyNotARealKey owner' > /boot/firmware/authorized_keys
+    ROOT_BEFORE=$(getent shadow root | cut -d: -f2)
+    KEY_BEFORE=$(sha256sum /etc/ssh/ssh_host_ed25519_key | cut -d' ' -f1)
+    rm -f /var/lib/p4wnp1/firstboot.done
+    "$FB" >/tmp/fb.log 2>&1; FB_RC=$?
+    check "helper succeeds on a package install"  '[ "$FB_RC" = 0 ]'
+    check "root password UNCHANGED"               '[ "$(getent shadow root | cut -d: -f2)" = "$ROOT_BEFORE" ]'
+    check "SSH host key UNCHANGED"                '[ "$(sha256sum /etc/ssh/ssh_host_ed25519_key | cut -d" " -f1)" = "$KEY_BEFORE" ]'
+    no    "no operator account conjured"          'id -u p4wnp1'
+    no    "nothing written to the boot partition" 'ls /boot/firmware | grep -qv "^authorized_keys$"'
+    check "web console admin still created"       '[ -s /etc/p4wnp1/auth.json ] && [ "$(stat -c %a /etc/p4wnp1/auth.json)" = 600 ]'
+    check "credentials file says accounts untouched" 'grep -q "accounts: UNCHANGED" /root/INITIAL_CREDENTIALS.txt'
+    no    "credentials file makes no root-password claim" 'grep -q "SSH root password:" /root/INITIAL_CREDENTIALS.txt'
+    check "flag written, so it runs once"         '[ -f /var/lib/p4wnp1/firstboot.done ]'
+    [ "$FB_RC" = 0 ] || tail -20 /tmp/fb.log
+
+    # Positive control: the image path (P4WNP1_PACKAGED=0) must still rotate.
+    rm -f /var/lib/p4wnp1/firstboot.done /root/INITIAL_CREDENTIALS.txt
+    P4WNP1_PACKAGED=0 "$FB" >/tmp/fb-image.log 2>&1
+    check "control: image path DOES rotate root"  '[ "$(getent shadow root | cut -d: -f2)" != "$ROOT_BEFORE" ]'
+    check "control: image path DOES replace keys" '[ "$(sha256sum /etc/ssh/ssh_host_ed25519_key | cut -d" " -f1)" != "$KEY_BEFORE" ]'
+    rm -f /boot/firmware/SETUP-COMPLETE.txt /boot/firmware/DO-NOT-POWER-OFF.txt /boot/firmware/authorized_keys
+else
+    skip "first boot leaves the OS alone" "helper or ssh-keygen missing in this image"
+fi
 
 case "$NM_STATE" in
   ready)
@@ -128,12 +258,15 @@ echo
 echo "== operator writes their own work, then upgrades =="
 echo 'return "mine";' > /var/lib/p4wnp1/HIDScripts/my-payload.js
 mkdir -p /var/lib/p4wnp1/store && echo 'my templates' > /var/lib/p4wnp1/store/precious.db
-echo 'operator edit' >> /etc/p4wnp1/initial.conf
+( umask 077; echo '# operator edit' > /etc/p4wnp1/initial.conf )
+echo 'written by the host' > /var/lib/p4wnp1/ums/flashdrive/P4wnP1-drive.bin
 apt-get install -y -qq --reinstall "$DEB" >/tmp/up.log 2>&1 || { echo "REINSTALL FAILED"; tail -20 /tmp/up.log; }
 
 check "operator payload survived upgrade"  '[ -f /var/lib/p4wnp1/HIDScripts/my-payload.js ]'
 check "operator store/ untouched"          'grep -q "my templates" /var/lib/p4wnp1/store/precious.db'
-check "edited credentials not clobbered"   'grep -q "operator edit" /etc/p4wnp1/initial.conf'
+check "an operator's initial.conf is kept" 'grep -q "operator edit" /etc/p4wnp1/initial.conf'
+# The drive is the HOST's data once it has been plugged in: never remade.
+check "starter drive not remade on upgrade" 'grep -q "written by the host" /var/lib/p4wnp1/ums/flashdrive/P4wnP1-drive.bin'
 check "shipped payloads still refreshed"   '[ -f /var/lib/p4wnp1/HIDScripts/mac-01-hello.js ]'
 
 echo
@@ -148,11 +281,85 @@ check "operator store/ survived remove"    'grep -q "my templates" /var/lib/p4wn
 
 echo
 echo "== purge: now it goes =="
+# What first boot writes on a device, so purge is tested against it.
+for f in auth.json generated-ap.psk generated-bt.pin; do echo secret > /etc/p4wnp1/$f; done
+# ...and what purge used to leave: a crashed write's .tmp, the hotspot override,
+# first boot's plaintext report, the updater's snapshots, and the copies the
+# handoff gave each user (older releases gave them to non-sudo users too).
+for f in generated-ap.psk.tmp generated-bt.pin.tmp .auth-123.json.tmp sharehotspot.conf; do echo secret > /etc/p4wnp1/$f; done
+echo 'Password: x' > /root/INITIAL_CREDENTIALS.txt
+mkdir -p /var/backups/p4wnp1/20260101T000000Z && echo old > /var/backups/p4wnp1/20260101T000000Z/VERSION
+for u in owner guest; do
+    as "$u" "mkdir -p ~/$P && echo tok > ~/$P/token && echo web_pass=x > ~/$P/firstrun-creds && echo mine > ~/$P/settings.conf"
+done
+echo precious2 > /etc/victim2 && chmod 600 /etc/victim2
+as guest "rm -f ~/$P/firstrun-creds && ln -s /etc/victim2 ~/$P/firstrun-creds"
 apt-get purge -y -qq p4wnp1-aloa >/tmp/pg.log 2>&1 || { echo "PURGE FAILED"; tail -20 /tmp/pg.log; }
 
 no    "live tree removed by purge"         '[ -d /var/lib/p4wnp1 ]'
 no    "credentials removed by purge"       '[ -f /etc/p4wnp1/initial.conf ]'
+no    "generated secrets removed by purge" '[ -e /etc/p4wnp1/auth.json ] || [ -e /etc/p4wnp1/generated-ap.psk ] || [ -e /etc/p4wnp1/generated-bt.pin ]'
+no    "so /etc/p4wnp1 itself is gone"       '[ -e /etc/p4wnp1 ]'
+no    "first boot's plaintext report gone" '[ -e /root/INITIAL_CREDENTIALS.txt ]'
+no    "updater snapshots gone"             '[ -e /var/backups/p4wnp1 ]'
+no    "every user's token gone"            '[ -e ~owner/$P/token ] || [ -e ~guest/$P/token ]'
+no    "every user's first-run copy gone"   '[ -e ~owner/$P/firstrun-creds ] || [ -L ~guest/$P/firstrun-creds ]'
+check "...through a symlink, the target kept" 'grep -qx precious2 /etc/victim2'
+check "the panel's own settings kept"      'grep -qx mine ~owner/$P/settings.conf'
 check "root filesystem still intact"       '[ -d /usr ] && [ -d /etc ] && [ -d /var ]'
+
+echo
+echo "== the panel's Uninstall button: the job it starts =="
+apt-get install -y -qq "$DEB" >/tmp/re.log 2>&1 || { echo "REINSTALL FAILED"; tail -20 /tmp/re.log; }
+check "uninstaller shipped"                '[ -x /usr/lib/p4wnp1-aloa/uninstall ]'
+check "its unit shipped"                   '[ -f /usr/lib/systemd/system/p4wnp1_panel-uninstall.service ]'
+check "polkit lets the panel start it"     'grep -q p4wnp1_panel-uninstall.service /usr/share/polkit-1/rules.d/60-p4wnp1-panel.rules'
+useradd -m -u 1500 -G sudo owner 2>/dev/null || true
+# Made by the user, as on the device (the uninstaller removes it AS them).
+as owner "mkdir -p ~/$P ~/.config/systemd/user ~/keep && echo tok > ~/$P/token &&
+          ln -sf /dev/null ~/.config/systemd/user/p4wnp1_panel-gate.timer && echo mine > ~/keep/notes.txt"
+# A user whose ~/.config is a link to a root directory holding a p4wnp1_panel:
+# a root rm -rf deleted it.
+mkdir -p /etc/victim-cfg/p4wnp1_panel && echo precious3 > /etc/victim-cfg/p4wnp1_panel/keep
+as second "rm -rf ~/.config && ln -s /etc/victim-cfg ~/.config"
+for f in auth.json generated-ap.psk generated-bt.pin; do echo secret > /etc/p4wnp1/$f; done
+# The hotspot helper's runtime state (share-hotspot.sh RUN_DIR). The
+# uninstaller named /run/p4wnp1-panel, so this survived to the next reboot.
+mkdir -p /run/p4wnp1_panel && echo lease > /run/p4wnp1_panel/sharehotspot-dnsmasq.leases
+# The whole path, hand-off included. This container has no systemd, so a
+# stand-in systemd-run does what the real one does on the device: it refuses
+# to EXEC anything stored on /run, which is mounted noexec there. The first
+# version started its /run copy directly; the device refused it and nothing
+# was removed, while this test (which skipped the hand-off) passed.
+mkdir -p /tmp/fakebin
+cat > /tmp/fakebin/systemd-run <<'FAKE'
+#!/bin/sh
+while [ $# -gt 0 ]; do
+    case "$1" in
+        -p|--property) shift 2 ;;
+        -*) shift ;;
+        *) break ;;
+    esac
+done
+case "$1" in
+    /run/*) echo "fake systemd-run: $1: Permission denied (noexec)" >&2; exit 1 ;;
+esac
+"$@"
+FAKE
+chmod +x /tmp/fakebin/systemd-run
+PATH=/tmp/fakebin:$PATH /usr/lib/p4wnp1-aloa/uninstall; handoff_rc=$?
+check "the hand-off succeeded"             '[ "$handoff_rc" -eq 0 ]'
+check "the hand-off was logged"            'grep -q "handing off" /var/log/p4wnp1-uninstall.log'
+no    "the copy on /run was cleaned up"    '[ -e /run/p4wnp1-uninstall.sh ]'
+check "engine purged"                      '! dpkg-query -W -f="\${db:Status-Status}" p4wnp1-aloa 2>/dev/null | grep -qv not-installed'
+no    "live tree gone"                     '[ -d /var/lib/p4wnp1 ]'
+no    "every generated secret gone"        '[ -e /etc/p4wnp1/auth.json ] || [ -e /etc/p4wnp1/initial.conf ] || [ -e /etc/p4wnp1/generated-ap.psk ]'
+no    "the owner's panel state gone"       '[ -e ~owner/.config/p4wnp1_panel ]'
+no    "the Auto-start mask gone"           '[ -L ~owner/.config/systemd/user/p4wnp1_panel-gate.timer ]'
+check "the owner's other files untouched"  'grep -q mine ~owner/keep/notes.txt'
+check "a symlinked ~/.config's target kept" 'grep -qx precious3 /etc/victim-cfg/p4wnp1_panel/keep'
+no    "the hotspot's runtime state gone"   '[ -e /run/p4wnp1_panel ]'
+check "it wrote a log"                     'grep -q "done ==" /var/log/p4wnp1-uninstall.log'
 
 echo
 echo "---- $PASS passed, $FAIL failed, $SKIP skipped ----"

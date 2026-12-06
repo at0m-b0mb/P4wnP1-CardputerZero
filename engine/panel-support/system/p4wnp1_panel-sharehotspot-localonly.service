@@ -1,0 +1,15 @@
+# "Share internet: off" for the sharing hotspot: local only. The hotspot, its
+# DHCP and the web console keep working; nothing is forwarded to wlan0. The
+# panel STARTS this unit (polkit grants the sudo group `start` on it and
+# nothing else). The argument is fixed here: nothing the panel writes reaches
+# root.
+[Unit]
+Description=P4wnP1 hotspot: local only, no internet
+# Wait for a hotspot start/stop already queued, so the two never interleave
+# (share-hotspot also takes a lock).
+After=p4wnp1_panel-sharehotspot.service
+
+[Service]
+# No RemainAfterExit: every start runs it again, and it is never "active".
+Type=oneshot
+ExecStart=/usr/lib/p4wnp1-aloa/share-hotspot sharing off

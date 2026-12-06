@@ -1,0 +1,10 @@
+# "Uninstall P4wnP1" on the panel's System page. The panel STARTS this unit
+# (polkit grants the sudo group `start` on it and nothing else); the job is
+# fixed here and takes no input. It hands off to a transient unit at once,
+# because it purges the package this file belongs to. See uninstall.sh.
+[Unit]
+Description=Remove P4wnP1 from this device
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/p4wnp1-aloa/uninstall

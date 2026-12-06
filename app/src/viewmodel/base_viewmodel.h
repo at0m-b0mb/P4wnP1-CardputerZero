@@ -77,6 +77,8 @@ public:
     // that points at nothing.
     void set_gadget_cursor(int32_t index);
     int32_t gadget_mask() const;
+    // Replace the whole selection, e.g. with what the engine has deployed.
+    void set_gadget_mask(int32_t mask);
     int32_t gadget_cursor() const;
     void toggle_bold_text();
     void toggle_info();

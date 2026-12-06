@@ -37,20 +37,56 @@ NetworkManager when a network mode is **armed** and starts it again on
 
 | path | what | survives removal? |
 |---|---|---|
-| `/usr/local/bin/P4wnP1_service`, `_cli`, `p4wnp1-hashpw`, `p4wnp1-update` | binaries | no |
+| `/usr/local/bin/P4wnP1_service`, `_cli`, `p4wnp1-hashpw` (and `p4wnp1-update`, only from a bundle whose updater refuses package installs) | binaries | no |
 | `/usr/share/p4wnp1-aloa/payload/` | pristine shipped content | no |
 | `/usr/lib/systemd/system/P4wnP1.service`, `p4wnp1-firstboot.service` | units | no |
 | `/var/lib/p4wnp1/` | **your** live tree: `store/`, `ums/`, payloads you wrote | **yes** — only `apt purge` removes it |
 | `/usr/local/P4wnP1` | symlink to `/var/lib/p4wnp1` | no (the link goes, the data stays) |
-| `/etc/p4wnp1/initial.conf` | per-device WiFi SSID + passphrase, 0600 | yes, unless purged |
+| `/etc/p4wnp1/auth.json`, `generated-ap.psk`, `generated-bt.pin` | per-device secrets made on first boot and by the engine, 0600 | yes, unless purged |
+| `/usr/lib/p4wnp1-aloa/panel-handoff`, `share-hotspot` | the panel's root helpers | no |
+| `/usr/lib/systemd/system/p4wnp1_panel-handoff.{path,service}`, `p4wnp1_panel-sharehotspot.service` | the panel's root units | no |
+| `/usr/lib/systemd/user/p4wnp1_panel.service`, `p4wnp1_panel-gate.{service,timer}` | panel auto-start at login | no |
+| `/usr/lib/NetworkManager/conf.d/90-p4wnp1-uap0.conf` | keeps NetworkManager off `uap0`, the sharing hotspot | no |
+| `/usr/share/polkit-1/rules.d/60-p4wnp1-panel.rules` | lets the `sudo` group start/stop the hotspot unit and NetworkManager, nothing else | no |
+| `/usr/lib/systemd/system/P4wnP1.service.d/50-p4wnp1-panel-handoff.conf` | re-runs the handoff on every engine start (each start mints a new token) | no |
+| `/usr/lib/tmpfiles.d/p4wnp1-panel.conf` | `/run/p4wnp1-panel`, where the panel records a NetworkManager borrow | no |
+
+**Why the panel's root half is in this package.** `p4wnp1-panel` goes through the
+CardputerZero app store, whose validator refuses any package that ships a root
+system unit or writes outside its own directories. So since 0.9.0-1 everything
+the panel needs done as root ships here, under the same unit names it always had
+(`Replaces`/`Breaks: p4wnp1-panel (<< 0.9.0)` hands the files over on upgrade),
+and the panel runs entirely as the launcher's user. The one config reload this
+postinst does, `nmcli general reload conf`, re-reads the `uap0` drop-in; it is
+not a restart and changes no running connection.
 
 On upgrade, shipped directories (`keymaps`, `www`, `helper`, `legacy`) are
 **replaced** and `scripts`/`HIDScripts` are **merged**, so payloads you wrote
 are left alone. `store/` and `ums/` are never touched. That is the same rule
 `p4wnp1-update` follows, for the same reason.
 
-**Credentials are per-device and generated at install.** No shared default ever
-ships. Read the passphrase with `sudo cat /etc/p4wnp1/initial.conf`.
+**Credentials are per-device.** No shared default ever ships. The web
+console's admin password is generated on first boot (after the reboot) and
+shown once on the panel's setup walkthrough; root can read it in
+`/root/INITIAL_CREDENTIALS.txt`. The Wi-Fi key is the engine's own per-device
+key: the panel's Network page and the web console's WiFi page show it, and
+root can read `/etc/p4wnp1/generated-ap.psk` once the engine has made it.
+Earlier builds also wrote a random SSID and passphrase to
+`/etc/p4wnp1/initial.conf`; the engine never used them, so that file is no
+longer generated (one you wrote yourself is left alone).
+
+`apt purge p4wnp1-aloa` removes all of those, the first-boot report in
+`/root`, any snapshots `p4wnp1-update` took, and the token and unacknowledged
+first-run password the handoff copied into each user's
+`~/.config/p4wnp1_panel/` (removed as that user, never as root).
+
+**Updates come from apt.** `p4wnp1-update` refuses to run on a package install:
+it copies units into `/etc/systemd/system`, where they would shadow this
+package's forever and survive a purge.
+
+**The panel's helpers serve the `sudo` group only.** The token handoff, the
+first-run password and panel auto-start go to members of `sudo`, the group the
+polkit rule trusts; any other login gets none of them.
 
 ## Why it installs into `/usr/local`
 

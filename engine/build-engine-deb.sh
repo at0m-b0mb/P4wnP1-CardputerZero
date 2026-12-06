@@ -4,6 +4,7 @@
 #
 #   ./engine/build-engine-deb.sh --bundle ../../P4wnP1_aloa/image/out/P4wnP1-ALOA-v0.9.0-update-arm64.tar.xz
 #   ./engine/build-engine-deb.sh --version v0.9.0        # fetch the release asset
+#   add --revision N to rebuild the same engine with packaging changes (0.9.0-N)
 #
 # Output: engine/dist/p4wnp1-aloa_<version>_arm64.deb
 #
@@ -52,12 +53,16 @@ cd "$HERE"
 
 BUNDLE=""
 VERSION=""
+# Debian revision for packaging-only changes (the panel-support files below).
+# Empty keeps the bare upstream version, as every build before it did.
+REVISION=""
 REPO="at0m-b0mb/P4wnP1_aloa"
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --bundle)  BUNDLE="$2"; shift 2 ;;
         --version) VERSION="$2"; shift 2 ;;
+        --revision) REVISION="$2"; shift 2 ;;
         -h|--help) sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown argument: $1" >&2; exit 2 ;;
     esac
@@ -124,6 +129,10 @@ Raspberry Pi CM0 (aarch64), so it needs the arm64 bundle."
 # bundle from an untagged tree (v0.9.0-3-gabc1234) becomes 0.9.0-3-gabc1234,
 # which dpkg accepts and which says plainly that it is not a release.
 DEBVER="${BVER#v}"
+if [ -n "$REVISION" ]; then
+    case "$REVISION" in *[!0-9]*) die "--revision must be a number" ;; esac
+    DEBVER="${DEBVER}-${REVISION}"
+fi
 say "packaging $BVER ($BARCH) as p4wnp1-aloa $DEBVER"
 
 # --- lay out the package tree --------------------------------------------
@@ -141,9 +150,20 @@ for b in P4wnP1_service P4wnP1_cli p4wnp1-hashpw; do
     [ -f "$SRC/bin/$b" ] || die "$b missing from the bundle"
     install -m 0755 "$SRC/bin/$b" "$ROOT/usr/local/bin/$b"
 done
-# The updater ships too, so a device installed from apt can still take an
-# in-place update later without reflashing or reinstalling the package.
-[ -f "$SRC/bin/p4wnp1-update" ] && install -m 0755 "$SRC/bin/p4wnp1-update" "$ROOT/usr/local/bin/p4wnp1-update"
+# The updater, ONLY if it knows to refuse on a package install. On a .deb
+# install an in-place update is the wrong tool: it copies units into
+# /etc/systemd/system, where they shadow this package's /usr/lib copies for
+# good and survive a purge, and it installs p4wnp1-oled, which no package owns
+# and which flips first boot's panel detection. An updater that checks for the
+# package's payload directory says "use apt" instead, so it is worth shipping;
+# an older one, from a bundle made before that check, is left out.
+if [ -f "$SRC/bin/p4wnp1-update" ]; then
+    if grep -q '/usr/share/p4wnp1-aloa/payload' "$SRC/bin/p4wnp1-update"; then
+        install -m 0755 "$SRC/bin/p4wnp1-update" "$ROOT/usr/local/bin/p4wnp1-update"
+    else
+        say "this bundle's p4wnp1-update would overwrite a package install; not shipping it"
+    fi
+fi
 
 # The PRISTINE payload. postinst seeds the live tree from this; it is not the
 # live tree itself, which is the whole reason an upgrade can refresh shipped
@@ -161,6 +181,33 @@ for u in P4wnP1.service p4wnp1-firstboot.service; do
 done
 [ -f "$ROOT/usr/lib/systemd/system/P4wnP1.service" ] || die "P4wnP1.service missing from the bundle"
 
+# --- the panel's privileged half ------------------------------------------
+#
+# The CardputerZero store rejects any package that ships a root system unit or
+# writes outside its own directories, and p4wnp1-panel is the package that goes
+# through the store. So everything the panel needs done as root lives HERE, in
+# the package that is root by nature: the token/creds handoff, the sharing
+# hotspot and its NetworkManager/polkit glue, and the auto-start user units.
+# The unit names keep their p4wnp1_panel- prefix so existing enablement
+# symlinks stay valid across the move (hence Replaces/Breaks below).
+PS="$HERE/panel-support"
+mkdir -p "$ROOT/usr/lib/p4wnp1-aloa" \
+         "$ROOT/usr/lib/systemd/user" \
+         "$ROOT/usr/lib/NetworkManager/conf.d" \
+         "$ROOT/usr/share/polkit-1/rules.d"
+install -m 0755 "$PS/share-hotspot.sh" "$ROOT/usr/lib/p4wnp1-aloa/share-hotspot"
+install -m 0755 "$PS/panel-handoff.sh" "$ROOT/usr/lib/p4wnp1-aloa/panel-handoff"
+install -m 0755 "$PS/uninstall.sh" "$ROOT/usr/lib/p4wnp1-aloa/uninstall"
+for u in "$PS"/system/*.service "$PS"/system/*.path; do install -m 0644 "$u" "$ROOT/usr/lib/systemd/system/"; done
+for u in "$PS"/user/*;   do install -m 0644 "$u" "$ROOT/usr/lib/systemd/user/"; done
+# Every engine start mints a new token; this drop-in hands it to the panel.
+mkdir -p "$ROOT/usr/lib/systemd/system/P4wnP1.service.d" "$ROOT/usr/lib/tmpfiles.d"
+install -m 0644 "$PS/system/P4wnP1.service.d/50-p4wnp1-panel-handoff.conf" \
+    "$ROOT/usr/lib/systemd/system/P4wnP1.service.d/50-p4wnp1-panel-handoff.conf"
+install -m 0644 "$PS/p4wnp1-panel.tmpfiles" "$ROOT/usr/lib/tmpfiles.d/p4wnp1-panel.conf"
+install -m 0644 "$PS/nm-uap0-unmanaged.conf" "$ROOT/usr/lib/NetworkManager/conf.d/90-p4wnp1-uap0.conf"
+install -m 0644 "$PS/60-p4wnp1-panel.rules" "$ROOT/usr/share/polkit-1/rules.d/60-p4wnp1-panel.rules"
+
 install -m 0644 "$HERE/README.md" "$ROOT/usr/share/doc/p4wnp1-aloa/README.md"
 
 for s in postinst prerm postrm; do
@@ -169,6 +216,20 @@ done
 
 INSTALLED_KB="$(du -sk "$ROOT" | awk '{print $1}')"
 
+# dnsmasq-base, NOT dnsmasq. The engine runs /usr/sbin/dnsmasq itself, one
+# instance per interface it serves (usbeth, bteth) with its own config, so it
+# needs only the binary. The `dnsmasq` package adds Debian's dnsmasq.service,
+# ENABLED on install, which put a DNS server on 0.0.0.0:53 -- answering the
+# owner's home LAN over wlan0 -- on every CardputerZero that installed us.
+# Everything a script of ours calls is a Depends, so the store's
+# `apt-get install ./file.deb` fallback pulls it in on any device: dosfstools
+# because postinst makes the starter USB drive with mkfs.vfat, iproute2 for
+# `ip` (Priority important, so usually present, but not Essential), procps
+# for share-hotspot's pgrep, pkill, ps and sysctl (also only Priority
+# important: a minimal image without it could never stop or detect the hotspot,
+# nor turn forwarding on). Essential packages cover the rest: coreutils
+# (timeout, shred), util-linux (runuser, flock), bsdutils (logger).
+# genisoimage only builds CD-ROM images on request (helper/genimg).
 cat > "$ROOT/DEBIAN/control" <<CONTROL
 Package: p4wnp1-aloa
 Version: $DEBVER
@@ -177,9 +238,12 @@ Maintainer: at0m-b0mb <99875896+at0m-b0mb@users.noreply.github.com>
 Section: utils
 Priority: optional
 Installed-Size: $INSTALLED_KB
-Depends: hostapd, dnsmasq, iw, rfkill, wireless-tools, bluez, bluez-tools,
- openssl, usbutils, kmod, python3, ca-certificates
-Recommends: haveged, wpasupplicant, dosfstools, nftables, openssh-server
+Depends: hostapd, dnsmasq-base, iw, rfkill, wireless-tools, bluez, bluez-tools,
+ openssl, usbutils, kmod, python3, ca-certificates, iptables, curl, polkitd,
+ iproute2, dosfstools, procps
+Replaces: p4wnp1-panel (<< 0.9.0)
+Breaks: p4wnp1-panel (<< 0.9.0)
+Recommends: haveged, wpasupplicant, nftables, openssh-server, genisoimage
 Suggests: p4wnp1-panel
 Description: P4wnP1 A.L.O.A. -- USB attack and network platform
  The engine: the P4wnP1 service, CLI, payload tree, keymaps, web console and

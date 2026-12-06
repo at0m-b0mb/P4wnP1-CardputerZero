@@ -1,0 +1,26 @@
+[Unit]
+Description=P4wnP1 panel: watch the engine token for rotations
+
+[Path]
+# Fires when the engine ROTATES its local API token (a rename over the existing
+# file). It does NOT fire when the token is created anew after an engine
+# restart; P4wnP1.service starts the handoff itself for that case (see the
+# P4wnP1.service.d drop-in). The handoff service does the token mirror and the
+# creds handoff.
+PathModified=/run/p4wnp1/local.token
+# Also fire when first boot writes the credential handoff. At boot the token is
+# created before firstboot finishes writing the creds, so a token-only trigger
+# runs the handoff too early and misses the creds copy-down on the one boot that
+# matters -- the first. Watching the creds file closes that race.
+PathModified=/var/lib/p4wnp1/firstboot-creds
+# The panel's acknowledgement is NOT watched here. A glob such as
+# /home/*/.config/p4wnp1_panel/firstrun-ack looks right and never fires: systemd
+# can put inotify only on the glob's literal prefix (/home), so a file created
+# three directories down raises no event (seen on the device 2026-12-06, rc4:
+# acknowledged at 04:43:53, nothing ran). The handoff instead arms a transient
+# path unit on each user's literal ack path while creds are waiting; see
+# arm_ack_watch in panel-handoff.
+Unit=p4wnp1_panel-handoff.service
+
+[Install]
+WantedBy=multi-user.target

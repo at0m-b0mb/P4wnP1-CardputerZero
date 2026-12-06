@@ -26,6 +26,8 @@ std::array<lv_obj_t*, kNavKeyCount> nav_buttons{};
 uint32_t last_key = 0;
 bool last_key_pressed = false;
 bool nav_shortcut_mode = false;
+bool text_entry = false;
+bool shift_held = false;
 uint32_t pressed_key = 0;
 uint32_t press_started_at = 0;
 bool long_press_sent = false;
@@ -136,7 +138,13 @@ void route_key_state(uint32_t key, bool pressed) {
             dispatch_nav_key(key);
         }
     }
-    else if (!pressed && last_key_pressed && pressed_key == key) {
+    // A release counts whenever it is the release of the key being held,
+    // whatever happened in between. It used to need last_key_pressed as well,
+    // so hold Space, press Esc, let go of Space, let go of Esc: the Space
+    // release cleared last_key_pressed, the Esc release was then ignored, the
+    // long-press timer was never paused, and 700 ms later it sent a long-press
+    // Esc for a key nobody was holding -- which on Status quits the app.
+    else if (!pressed && pressed_key == key) {
         if (key_release_listener) {
             key_release_listener(key, describe_key(key), key_release_listener_user_data);
         }
@@ -190,7 +198,7 @@ static_assert(keymap::kUp == LV_KEY_UP && keymap::kDown == LV_KEY_DOWN &&
               "keymap.h mirrors LVGL key codes");
 
 uint32_t map_evdev_key(uint16_t code) {
-    return keymap::translate(code);
+    return text_entry ? keymap::translate_text(code, shift_held) : keymap::translate(code);
 }
 
 bool has_nav_keys(int fd) {
@@ -222,6 +230,10 @@ void evdev_read_cb(lv_indev_t* indev, lv_indev_data_t* data) {
     input_event input{};
     while (read(keypad->fd, &input, sizeof(input)) == sizeof(input)) {
         if (input.type != EV_KEY) {
+            continue;
+        }
+        if (keymap::is_shift(input.code)) {
+            shift_held = input.value != 0;
             continue;
         }
 
@@ -357,8 +369,20 @@ void attach_key_router(lv_indev_t* indev) {
     lv_indev_add_event_cb(indev, key_event_cb, LV_EVENT_KEY, nullptr);
 }
 
+void inject_key_tap(uint32_t key) {
+    if (key == 0) {
+        return;
+    }
+    route_key_state(key, true);
+    route_key_state(key, false);
+}
+
 void set_nav_shortcut_mode(bool enabled) {
     nav_shortcut_mode = enabled;
+}
+
+void set_text_entry(bool enabled) {
+    text_entry = enabled;
 }
 
 void register_nav_button(size_t index, lv_obj_t* button) {

@@ -38,7 +38,7 @@ struct ShortcutSpec {
 // connection to the attached host -- not a change to discover by pressing
 // something.
 constexpr std::array<ShortcutSpec, 4> kCableShortcuts = {{
-    {"ESC", "Back"},
+    {"Esc", "Back"},
     {"Space", "Toggle"},
     {"Enter", "Deploy"},
     {"Tab", "Next"},
@@ -46,7 +46,7 @@ constexpr std::array<ShortcutSpec, 4> kCableShortcuts = {{
 
 // "Run" is named, not implied: it types into whatever is plugged in.
 constexpr std::array<ShortcutSpec, 4> kPayloadShortcuts = {{
-    {"ESC", "Back"},
+    {"Esc", "Back"},
     {"Enter", "Run"},
     {"S", "Stop all"},
     {"Tab", "Next"},
@@ -57,21 +57,33 @@ constexpr std::array<ShortcutSpec, 4> kPayloadShortcuts = {{
 // (pin-to-startup) stays in the keyboard-help popup; the bar keeps the two
 // most-used actions plus the shared navigation.
 constexpr std::array<ShortcutSpec, 4> kLoadoutShortcuts = {{
-    {"ESC", "Back"},
+    {"Esc", "Back"},
     {"Enter", "Apply"},
     {"Del", "Delete"},
     {"Tab", "Next"},
 }};
 
+// S first: stopping whatever is typing into the host is THE action of this
+// page, and the bar used to omit it entirely (it was a copy of the Loadouts
+// set). Del-to-delete a stored trigger set stays in the help popup.
 constexpr std::array<ShortcutSpec, 4> kJobShortcuts = {{
-    {"ESC", "Back"},
+    {"Esc", "Back"},
+    {"S", "Stop all"},
     {"Enter", "Apply"},
+    {"Tab", "Next"},
+}};
+
+// Bluetooth had no set at all, so its bar fell through to the Status page's
+// icon row -- the one page whose keys the operator was given no hint for.
+constexpr std::array<ShortcutSpec, 4> kBluetoothShortcuts = {{
+    {"Esc", "Back"},
+    {"Enter", "Deploy"},
     {"Del", "Delete"},
     {"Tab", "Next"},
 }};
 
 constexpr std::array<ShortcutSpec, 3> kSystemShortcuts = {{
-    {"ESC", "Back"},
+    {"Esc", "Back"},
     {"Enter", "Select"},
     {"Tab", "Next page"},
 }};
@@ -79,11 +91,13 @@ constexpr std::array<ShortcutSpec, 3> kSystemShortcuts = {{
 // Network page: Wi-Fi or Ethernet view, toggled by E. Enter applies, Del
 // deletes, same confirm band on both. When the AP is up, Enter means
 // "turn AP off and go back".
+// Q (the join card) replaces Del on the bar: how to let a phone in is what a
+// new owner looks for here, and Del stays in the help popup.
 constexpr std::array<ShortcutSpec, 4> kNetworkShortcuts = {{
-    {"ESC", "Back"},
+    {"Esc", "Back"},
     {"Enter", "Apply"},
-    {"Del", "Delete"},
-    {"E", "WiFi/Eth"},
+    {"Q", "Join QR"},
+    {"E", "Wi-Fi/Eth"},
 }};
 
 // The hint bar replaces the icon row on every page that has keys worth
@@ -103,6 +117,7 @@ ShortcutSet shortcuts_for(model::AppPage page) {
         case model::AppPage::Jobs:     return {kJobShortcuts.data(), kJobShortcuts.size()};
         case model::AppPage::System:   return {kSystemShortcuts.data(), kSystemShortcuts.size()};
         case model::AppPage::Network:  return {kNetworkShortcuts.data(), kNetworkShortcuts.size()};
+        case model::AppPage::Bluetooth: return {kBluetoothShortcuts.data(), kBluetoothShortcuts.size()};
         case model::AppPage::Status:
         default:                       return {nullptr, 0};
     }
@@ -170,21 +185,49 @@ void NavBar::create_shortcut_hints() {
     // 13, not 14: the Cable row carries four hints (Back, Toggle, Deploy,
     // Next) and at 14 the Noto Sans CJK glyphs overrun the 300px usable width
     // and clip. One pixel down buys the margin and reads the same.
-    const lv_font_t* key_font = assets_.load_standard_font(13);
-    if (!key_font) {
-        key_font = &lv_font_montserrat_14;
-    }
-    const lv_font_t* text_font = assets_.load_standard_font(13, app::StandardFontWeight::Regular);
-    if (!text_font) {
-        text_font = &lv_font_montserrat_14;
-    }
-
     ShortcutSet set = shortcuts_for(view_model_.current_page());
     if (!set.specs) {
         // Status shows icons, not hints; build the widest set so the bar
         // object exists, then keep it hidden.
         set = {kCableShortcuts.data(), kCableShortcuts.size()};
     }
+
+    // MEASURED, not assumed. Space-between leaves NO gap once the hints are
+    // wider than the bar, and they then print as one run ("ESC BackSpace
+    // ToggleEnter Deploy..."). Size 13 fitted with the device's font and not
+    // with the desktop fallback, so the size is chosen by measuring this set
+    // with the font actually loaded: the largest that leaves every hint at
+    // least kMinGap apart.
+    constexpr int kBarWidth = 320 - 2 * 10; // screen minus the bar's padding
+    constexpr int kMinGap = 8;
+    constexpr int kItemGap = 3;             // key -> action, pad_column below
+    const auto width_of = [](const char* text, const lv_font_t* font) {
+        lv_point_t size;
+        lv_text_get_size(&size, text, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+        return static_cast<int>(size.x);
+    };
+    const lv_font_t* key_font = nullptr;
+    const lv_font_t* text_font = nullptr;
+    for (int px = 13; px >= 10; --px) {
+        key_font = assets_.load_standard_font(px);
+        text_font = assets_.load_standard_font(px, app::StandardFontWeight::Regular);
+        if (!key_font) {
+            key_font = &lv_font_montserrat_12;
+        }
+        if (!text_font) {
+            text_font = &lv_font_montserrat_12;
+        }
+        int needed = 0;
+        for (size_t i = 0; i < set.count; ++i) {
+            needed += width_of(set.specs[i].key, key_font) + kItemGap +
+                      width_of(set.specs[i].action, text_font);
+        }
+        needed += kMinGap * static_cast<int>(set.count > 0 ? set.count - 1 : 0);
+        if (needed <= kBarWidth) {
+            break;
+        }
+    }
+    lv_obj_set_style_pad_column(shortcut_bar_, kMinGap, 0);
     for (size_t index = 0; index < set.count && index < shortcut_key_labels_.size(); ++index) {
         const auto& shortcut = set.specs[index];
         auto* item = lv_obj_create(shortcut_bar_);

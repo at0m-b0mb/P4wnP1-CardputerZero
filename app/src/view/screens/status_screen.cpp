@@ -8,6 +8,7 @@
 
 #include "asset_manager.h"
 #include "bindings.h"
+#include "reach.h"
 #include "redact.h"
 #include "rpc_client.h"
 #include "token_source.h"
@@ -56,7 +57,7 @@ bool g_last_attempt_ok = false;
 std::int64_t g_last_ok_ms = 0;
 
 // Labels "Address" and "Target" fit in 64 px at 12 px; 84 wasted the room a
-// value needs ("usb 172.16.0.1   wlan 172.24.0.1").
+// value needs ("usb 172.16.0.1   wlan 192.168.1.23").
 constexpr int kValueColumn = 64;
 
 void age_text(char* buf, std::size_t n, int age_ms) {
@@ -233,7 +234,16 @@ void StatusScreen::render() {
     // screenshots.
     const std::string usb = service::usb_summary(g_snapshot);
     const std::string usbeth = service::display_ip(service::interface_ip(g_snapshot, "usbeth"));
+#ifdef __linux__
+    // What wlan0 really has, not the engine's setting for it: that is its
+    // access-point address (172.24.0.1), which is never on wlan0 here, and
+    // showing it sent the owner looking for the console at an address that
+    // answers nothing while the hotspot is off.
+    const std::string wlan = service::display_ip(service::live_ipv4("wlan0"));
+#else
+    // The desktop simulator has no wlan0; it shows the mock engine's value.
     const std::string wlan = service::display_ip(service::interface_ip(g_snapshot, "wlan0"));
+#endif
     const std::string wifi = service::describe_wifi(service::display_wifi(g_snapshot.wifi));
 
     // Five rows is what fits above the hint line: 22 + 5 x 14 = 92, and the
@@ -295,14 +305,21 @@ void StatusScreen::render_hint() {
     const int32_t lit = view_model().nav_cursor();
     const char* name = (lit >= 0 && lit < 5) ? kIconNames[lit] : "";
     char text[96];
-    std::snprintf(text, sizeof(text), "%s   |   arrows move  Enter select  Tab pages", name);
+    // Short enough for one line at 300 px. "arrows move" went: the arrows
+    // are the only keys that light an icon, so the lit icon says it.
+    std::snprintf(text, sizeof(text), "%s   |   Enter select   Tab pages", name);
 
     hint_ = lv_label_create(content_);
-    lv_label_set_text(hint_, text);
-    lv_obj_set_style_text_font(hint_, f_note ? f_note : &lv_font_montserrat_12, 0);
+    const lv_font_t* hint_font = f_note ? f_note : &lv_font_montserrat_12;
+    lv_obj_set_style_text_font(hint_, hint_font, 0);
     lv_obj_set_style_text_color(hint_, p.brass, 0);
+    // Width, long mode and ONE line of height before the text, or LONG_DOT
+    // does not clip: the label wrapped, and being bottom-anchored its second
+    // line grew UP through the endpoint on the "No service" screen.
     lv_obj_set_width(hint_, kScreenWidth - metric::kGutter * 2);
+    lv_obj_set_height(hint_, lv_font_get_line_height(hint_font));
     lv_label_set_long_mode(hint_, LV_LABEL_LONG_DOT);
+    lv_label_set_text(hint_, text);
     lv_obj_align(hint_, LV_ALIGN_BOTTOM_LEFT, metric::kGutter, -1);
 }
 
