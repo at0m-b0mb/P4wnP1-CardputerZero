@@ -85,6 +85,10 @@ StatusScreen::~StatusScreen() {
         lv_timer_delete(poll_timer_);
         poll_timer_ = nullptr;
     }
+    if (link_timer_) {
+        lv_timer_delete(link_timer_);
+        link_timer_ = nullptr;
+    }
 }
 
 void StatusScreen::poll_timer_cb(lv_timer_t* timer) {
@@ -92,6 +96,32 @@ void StatusScreen::poll_timer_cb(lv_timer_t* timer) {
     if (self) {
         self->poll();
     }
+}
+
+void StatusScreen::link_timer_cb(lv_timer_t* timer) {
+    auto* self = static_cast<StatusScreen*>(lv_timer_get_user_data(timer));
+    if (self) {
+        self->refresh_link();
+    }
+}
+
+// Rewrites the Target row when the link changes between service polls: a
+// pulled cable shows within a quarter of a second instead of never, and a
+// plugged-in one instead of up to five seconds later.
+void StatusScreen::refresh_link() {
+    if (!target_value_ || !lv_obj_is_valid(target_value_)) {
+        return;
+    }
+    const service::UsbLink link = service::read_usb_link();
+    if (static_cast<int>(link) == shown_link_) {
+        return;
+    }
+    shown_link_ = static_cast<int>(link);
+    const bool dark = lv_subject_get_int(view_model().dark_mode_subject()) != 0;
+    const view::ThemePalette p = view::palette(dark);
+    lv_label_set_text(target_value_, service::usb_link_action(link));
+    lv_obj_set_style_text_color(target_value_,
+                                link == service::UsbLink::Connected ? p.success : p.warning, 0);
 }
 
 void StatusScreen::poll() {
@@ -117,6 +147,7 @@ void StatusScreen::build_content(lv_obj_t* content) {
     lv_subject_add_observer_obj(view_model().dark_mode_subject(), theme_changed, content, this);
     poll();
     poll_timer_ = lv_timer_create(poll_timer_cb, kStatusPollMs, this);
+    link_timer_ = lv_timer_create(link_timer_cb, service::kUsbLinkPollMs, this);
 }
 
 void StatusScreen::render() {
@@ -127,6 +158,7 @@ void StatusScreen::render() {
     }
     lv_obj_clean(content_);
     hint_ = nullptr;
+    target_value_ = nullptr;
 
     const bool dark = lv_subject_get_int(view_model().dark_mode_subject()) != 0;
     const ThemePalette p = palette(dark);
@@ -225,6 +257,7 @@ void StatusScreen::render() {
         lv_label_set_text(v, value);
         lv_obj_align(v, LV_ALIGN_TOP_LEFT, metric::kGutter + kValueColumn, y);
         y += kListPitch;
+        return v;
     };
     const auto shown = [&](bool emphasised) { return emphasised ? value_colour : dim_colour; };
 
@@ -254,10 +287,12 @@ void StatusScreen::render() {
 
     // Whether a computer is on the other end. Read here, not from the
     // service: the service does not say, and it is the first thing to check
-    // when a payload "runs" and nothing types.
+    // when a payload "runs" and nothing types. Kept current between polls by
+    // refresh_link().
     const service::UsbLink link = service::read_usb_link();
-    row("Target", service::usb_link_action(link),
-        link == service::UsbLink::Connected ? p.success : p.warning);
+    target_value_ = row("Target", service::usb_link_action(link),
+                        link == service::UsbLink::Connected ? p.success : p.warning);
+    shown_link_ = static_cast<int>(link);
 
     row("Wi-Fi", g_snapshot.wifi_ok ? wifi.c_str() : "unavailable", shown(g_snapshot.wifi_ok));
 

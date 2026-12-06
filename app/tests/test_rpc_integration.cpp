@@ -140,7 +140,7 @@ int main(int argc, char** argv) {
         // Read-modify-write: fields we never touched must survive.
         check(sent.value("vid", "") == "0x1d6b", "vendor id is preserved, not rebuilt");
         check(sent.value("serial", "") == "deadbeef1337", "serial is preserved");
-        check(sent.value("product", "") == "P4wnP1 by MaMe82", "product name is preserved");
+        check(sent.value("product", "") == "P4wnP1 A.L.O.A.", "product name is preserved");
 
         // The one the upstream comment was written in blood about.
         check(sent.value("enabled", false), "enabled is FORCED true, though the read said false");

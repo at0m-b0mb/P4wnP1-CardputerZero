@@ -6,7 +6,10 @@
 # the same framebuffer at the same time produces visual corruption, so this
 # wrapper:
 #   1. Stops the APPLaunch service to yield /dev/fb0.
-#   2. Clears the framebuffer so no stale pixels bleed through.
+#   2. Clears the framebuffer so no stale pixels bleed through, if APPLaunch
+#      was on screen. At boot it never is: the auto-start gate cancels its
+#      start before it draws, and the boot logo stays up until the panel's
+#      first frame.
 #   3. Runs the panel binary.
 #   4. Restarts APPLaunch when the panel exits, so the user gets their launcher
 #      back.
@@ -45,8 +48,20 @@ restart_applaunch() {
     systemctl --user start "$APPLAUNCH_UNIT" 2>/dev/null || true
 }
 
-stop_applaunch
-clear_framebuffer
+case "$(systemctl --user is-active "$APPLAUNCH_UNIT" 2>/dev/null)" in
+    inactive | failed)
+        # Nothing of the launcher is on screen. At boot the auto-start gate
+        # cancelled its start before it drew, so the screen still shows the
+        # boot logo: leave it until the panel's first frame replaces it, not
+        # black for the second and a half the panel takes to start. The stop
+        # still cancels a start that may be queued.
+        systemctl --user stop "$APPLAUNCH_UNIT" 2>/dev/null || true
+        ;;
+    *)
+        stop_applaunch
+        clear_framebuffer
+        ;;
+esac
 "$PANEL" "$@"
 rc=$?
 restart_applaunch

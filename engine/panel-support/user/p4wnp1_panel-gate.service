@@ -1,6 +1,7 @@
 [Unit]
 Description=P4wnP1 auto-start trigger
-# Fired by the companion .timer unit shortly after the user session starts.
+# Pulled into the session's start by p4wnp1_panel-gate.timer (its Wants=)
+# while System > Auto-start is on.
 # Only for the sudo group, the panel's users. The timer is enabled globally, so
 # without this ANY account whose user manager starts -- an SSH login is enough
 # -- launched a second panel that fought the owner's for /dev/fb0. Nobody else
@@ -8,13 +9,20 @@ Description=P4wnP1 auto-start trigger
 # needs are for the sudo group only. (In a user manager, ConditionGroup= checks
 # that user's groups.)
 ConditionGroup=sudo
+# The launcher waits for this unit to finish, so nothing of it is drawn before
+# the gate has decided whether the panel opens instead. Ordering only: when the
+# gate fails or times out, the launcher still starts.
+Before=APPLaunch.service
 
 [Service]
 Type=oneshot
-# Check whether the P4wnP1 engine is reachable. If it is, start the panel
-# (which takes over the framebuffer from APPLaunch). If not, do nothing and
-# let APPLaunch stay -- the user gets the normal launcher.
-ExecStart=/bin/sh -c '\
-    if curl -sf --max-time 2 http://127.0.0.1:8000/ >/dev/null 2>&1; then \
-        /usr/bin/systemctl --user start p4wnp1_panel.service; \
-    fi'
+# Opens the panel, and cancels the launcher's start, when the engine answers;
+# otherwise exits and the launcher opens as usual. No engine, no panel
+# package, or a panel already open: it changes nothing.
+ExecStart=/usr/lib/p4wnp1-aloa/panel-gate
+# Once a session: after it ran, the unit stays active, so the timer's own
+# trigger and any later start of the timer do not run it again.
+RemainAfterExit=yes
+# The launcher waits on this, so keep it short. The gate's own worst case is
+# 10 tries of at most 1.5 s (a 1 s request and a 0.5 s pause).
+TimeoutStartSec=30s

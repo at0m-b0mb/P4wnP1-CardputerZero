@@ -1,12 +1,24 @@
 [Unit]
 Description=P4wnP1 auto-start gate timer
+# This unit is the Auto-start switch: System > Auto-start masks it per user,
+# and enabling it globally is what installs auto-start.
+#
+# Wants= is what starts the gate, IN THE SESSION'S FIRST TRANSACTION, beside
+# the launcher. The gate is ordered before the launcher, so the launcher waits
+# while the gate decides which of the two opens, and the boot logo goes
+# straight to P4wnP1. A trigger time cannot promise that: the launcher starts
+# 0.3-0.5 s after this timer, and a timer that fires "at once" only queues the
+# gate on a later turn of systemd's loop. A masked timer is never loaded, so
+# its Wants= is not either.
+Wants=p4wnp1_panel-gate.service
 
 [Timer]
-# Fire once, 8 seconds after the user session starts. By then the
-# P4wnP1 engine (a system service) is up if it is going to be.
-OnStartupSec=8
-# Do not repeat -- the panel service has Restart=on-failure, so once
-# it starts it stays up on its own.
+# systemd requires a trigger. This one fires at once and finds the gate
+# already started (it stays active after it runs: RemainAfterExit=yes), so it
+# does nothing. One second, not systemd's default one-minute window, so it is
+# not left pending for a minute after login.
+OnStartupSec=0
+AccuracySec=1s
 Persistent=false
 
 [Install]

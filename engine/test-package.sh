@@ -132,6 +132,127 @@ no    "setting units never stay active"        'grep -q "^RemainAfterExit" $U/p4
 check "polkit names both setting units"        'grep -q "p4wnp1_panel-sharehotspot-share.service" $R && grep -q "p4wnp1_panel-sharehotspot-localonly.service" $R'
 check "status reports the setting"             '/usr/lib/p4wnp1-aloa/share-hotspot status | grep -x "sharing=yes"'
 
+echo
+echo "== auto-start: decided before the launcher draws, never strands the screen =="
+# Boot used to show the launcher for 8.5 s before the panel replaced it: the
+# gate fired from a timer 8 s after login (and, before AccuracySec=1s, up to
+# 68 s). Now the timer's Wants= starts the gate with the session, ordered
+# before APPLaunch, so the launcher waits while the gate decides. There is no
+# systemd as pid 1 here, so the boot itself is checked on the device; this
+# checks the units say it, that systemd parses them, and every decision.
+T=/usr/lib/systemd/user/p4wnp1_panel-gate.timer
+GS=/usr/lib/systemd/user/p4wnp1_panel-gate.service
+G=/usr/lib/p4wnp1-aloa/panel-gate
+check "the timer starts the gate with the session" 'grep -qx "Wants=p4wnp1_panel-gate.service" $T'
+check "...and its own trigger is immediate"       'grep -qx "OnStartupSec=0" $T && grep -qx "AccuracySec=1s" $T'
+check "the launcher waits for the gate"           'grep -qx "Before=APPLaunch.service" $GS'
+no    "...ordering only, never a dependency"      'grep -qE "^(Requires|Requisite|BindsTo|Wants|PartOf)=.*APPLaunch" $GS'
+check "the gate runs once a session"              'grep -qx "RemainAfterExit=yes" $GS'
+check "...and cannot hold the launcher past 30 s" 'grep -qx "TimeoutStartSec=30s" $GS'
+check "the gate unit runs the packaged gate"      'grep -qx "ExecStart=$G" $GS'
+check "the gate is executable"                    '[ -x $G ]'
+check "...and parses as POSIX sh (dash)"          'dash -n $G'
+if command -v systemd-analyze >/dev/null 2>&1; then
+    # A misspelt key first. verify only warns about one ("Unknown key ...,
+    # ignoring") and still exits 0, and a unit it cannot find is silent on the
+    # words below; if it cannot flag this copy here, its silence proves nothing.
+    mkdir -p /tmp/verify-bad
+    sed 's/^AccuracySec=/AccuracySecs=/' "$T" >/tmp/verify-bad/p4wnp1_panel-gate.timer
+    cp "$GS" /tmp/verify-bad/
+    systemd-analyze verify /tmp/verify-bad/p4wnp1_panel-gate.timer >/tmp/verify-bad.log 2>&1
+    check "systemd-analyze flags a misspelt key here" 'grep -q "Unknown key .AccuracySecs." /tmp/verify-bad.log'
+    systemd-analyze verify "$T" "$GS" >/tmp/verify.log 2>&1; echo $? >/tmp/verify.rc
+    check "systemd parses both gate units cleanly"   '[ "$(cat /tmp/verify.rc)" -eq 0 ] && ! grep -qiE "unknown|invalid|failed|ignoring|not found" /tmp/verify.log'
+    rm -rf /tmp/verify-bad
+else
+    skip "systemd parses both gate units cleanly" "no systemd-analyze"
+fi
+
+# The gate's decisions, with the commands it calls replaced: curl answers on
+# the Nth request (never, without up-at), sleep returns at once, pgrep finds a
+# panel when panel-open exists, and systemctl records every call, reports the
+# engine's unit as engine-state/engine-enabled say, and fails to start the
+# panel when panel-fails exists. The panel's files are stand-ins when the
+# panel is not installed here.
+FB=/tmp/gate-bin; S=/tmp/gate-state; mkdir -p "$FB" "$S"
+cat >"$FB/curl" <<'FAKE'
+#!/bin/sh
+n=$(( $(cat /tmp/gate-state/curls 2>/dev/null || echo 0) + 1 )); echo "$n" >/tmp/gate-state/curls
+[ -f /tmp/gate-state/up-at ] && [ "$n" -ge "$(cat /tmp/gate-state/up-at)" ]
+FAKE
+cat >"$FB/sleep" <<'FAKE'
+#!/bin/sh
+echo "$*" >>/tmp/gate-state/sleeps
+FAKE
+cat >"$FB/pgrep" <<'FAKE'
+#!/bin/sh
+echo "$*" >/tmp/gate-state/pgrep-args
+[ -f /tmp/gate-state/panel-open ]
+FAKE
+cat >"$FB/systemctl" <<'FAKE'
+#!/bin/sh
+echo "$*" >>/tmp/gate-state/calls
+case "$*" in
+    "is-active P4wnP1.service")  s=$(cat /tmp/gate-state/engine-state); echo "$s"; [ "$s" = active ] ;;
+    "is-enabled P4wnP1.service") s=$(cat /tmp/gate-state/engine-enabled); echo "$s"; [ "$s" = enabled ] ;;
+    "--user start p4wnp1_panel.service") [ ! -f /tmp/gate-state/panel-fails ] ;;
+esac
+FAKE
+chmod +x "$FB"/*
+STANDIN=""
+for f in /usr/lib/p4wnp1_panel/launch /usr/bin/p4wnp1_panel; do
+    if [ ! -e "$f" ]; then
+        mkdir -p "$(dirname "$f")" && printf '#!/bin/sh\n' >"$f" && chmod 0755 "$f"
+        STANDIN="$STANDIN $f"
+    fi
+done
+gate() {  # gate <engine answers on request N, or ""> <panel open: yes|no> [engine is-active] [engine is-enabled] [panel start fails: yes]
+    rm -f "$S"/*
+    if [ -n "$1" ]; then echo "$1" >"$S/up-at"; fi
+    if [ "$2" = yes ]; then touch "$S/panel-open"; fi
+    echo "${3:-active}" >"$S/engine-state"
+    echo "${4:-enabled}" >"$S/engine-enabled"
+    if [ "${5:-}" = yes ]; then touch "$S/panel-fails"; fi
+    PATH="$FB:$PATH" "$G" >"$S/out" 2>&1
+    echo $? >"$S/rc"
+}
+line() { grep -nx -- "$1" "$S/calls" | head -1 | cut -d: -f1; }
+gate 1 no
+check "engine up: the gate opens the panel"       'grep -qx -- "--user start p4wnp1_panel.service" $S/calls'
+check "...cancelling the launcher's start first"  '[ "$(line "--user stop APPLaunch.service")" -lt "$(line "--user start p4wnp1_panel.service")" ]'
+no    "...without waiting"                        '[ -e $S/sleeps ]'
+no    "...or asking systemd about the engine"     'grep -q "P4wnP1.service" $S/calls'
+check "...after asking about this user's panel by exact name" 'grep -qx -- "-x -u $(id -u) p4wnp1_panel" $S/pgrep-args'
+gate 5 no
+check "engine up on the 5th try: it waited, then opened it" '[ "$(wc -l <$S/sleeps)" -eq 4 ] && grep -qx -- "--user start p4wnp1_panel.service" $S/calls'
+check "...in half-second steps"                   '[ "$(sort -u $S/sleeps)" = 0.5 ]'
+check "...asking about the engine only once"      '[ "$(grep -c "is-active P4wnP1.service" $S/calls)" -eq 1 ]'
+gate 5 no inactive enabled
+check "engine enabled but not up yet: it waits"   'grep -qx -- "--user start p4wnp1_panel.service" $S/calls'
+gate "" no
+no    "engine running but silent: the launcher is left alone" 'grep -q -- "APPLaunch" $S/calls || grep -q "p4wnp1_panel.service" $S/calls'
+check "...after 10 tries, and it says so"         '[ "$(cat $S/curls)" -eq 10 ] && grep -q "10 tries" $S/out'
+check "...and the unit does not fail"             '[ "$(cat $S/rc)" -eq 0 ]'
+for st in failed/enabled inactive/disabled inactive/masked; do
+    gate "" no "${st%/*}" "${st#*/}"
+    check "engine $st: the launcher opens at once" '[ "$(cat $S/curls)" -eq 1 ] && [ ! -e $S/sleeps ] && ! grep -q -- "--user" $S/calls && [ "$(cat $S/rc)" -eq 0 ]'
+done
+check "...and it says why"                        'grep -q "inactive (masked)" $S/out'
+gate 1 yes
+no    "a panel the owner opened is left alone"    'grep -q -- "--user" $S/calls'
+check "...and it says so"                         'grep -q "already open" $S/out'
+gate 1 no active enabled yes
+check "the panel fails to start: the launcher comes back" 'grep -qx -- "--user --no-block start APPLaunch.service" $S/calls'
+check "...without waiting on itself, and says so" '[ "$(cat $S/rc)" -eq 0 ] && grep -q "did not start" $S/out'
+mv /usr/bin/p4wnp1_panel /usr/bin/p4wnp1_panel.away
+gate 1 no
+mv /usr/bin/p4wnp1_panel.away /usr/bin/p4wnp1_panel
+no    "no panel installed: the gate touches nothing" '[ -e $S/curls ] || [ -e $S/calls ]'
+check "...and says so"                            'grep -q "not installed" $S/out'
+for f in $STANDIN; do rm -f "$f"; done
+rmdir /usr/lib/p4wnp1_panel 2>/dev/null || true
+rm -rf "$FB" "$S"
+
 
 echo
 echo "== the panel handoff: sudo group only, and never root on a user's path =="

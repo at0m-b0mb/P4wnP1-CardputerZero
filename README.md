@@ -52,16 +52,20 @@ dependency is missing. The log is at `/var/log/p4wnp1_panel-engine-install.log`.
 the same store package, so the setup screen does the rest:
 
 ```bash
-sudo apt install ./P4wnP1_0.9.1_rev1_arm64.deb
+sudo apt install ./P4wnP1_0.9.3_rev1_arm64.deb
 ```
 
-Or install the engine yourself first, from the
-[engine's release](https://github.com/at0m-b0mb/P4wnP1_aloa/releases/latest), and the setup
-screen never appears:
+Or install the engine yourself first, and the setup screen never appears. Both files are on
+this repository's [latest release](https://github.com/at0m-b0mb/P4wnP1-CardputerZero/releases/latest):
 
 ```bash
-sudo apt install ./p4wnp1-aloa_0.9.1_arm64.deb ./P4wnP1_0.9.1_rev1_arm64.deb
+sudo apt install ./p4wnp1-aloa_0.9.3_arm64.deb ./P4wnP1_0.9.3_rev1_arm64.deb
 ```
+
+`0.9.3` is the engine from the
+[engine's v0.9.3 release](https://github.com/at0m-b0mb/P4wnP1_aloa/releases/tag/v0.9.3), packaged
+with this repository's auto-start units, which open the panel straight from the boot logo. With
+an older engine installed, the panel offers the update the first time it opens.
 
 Upgrading from panel 0.8.0 or earlier, install both together like this: apt orders them. With
 plain `dpkg -i`, list the panel first, because the engine refuses to unpack beside an older
@@ -95,7 +99,9 @@ USB controller, and a physical switch decides which way it faces:
    cables that come with chargers carry power only. The right port also charges the
    CardputerZero.
 3. On **Status**, *Target* should read **computer connected**. Until it does, it says what is
-   wrong instead: *switch to SLAVE, use right USB-C* or *plug target into right USB-C*.
+   wrong instead: *slide USB-SW left, right USB-C*, *plug target into right USB-C*, or
+   *unplugged, or computer asleep* once a computer that was there stops talking. It reads the
+   USB controller's own status four times a second, so a cable change shows almost at once.
 4. Only then run a payload. On macOS the first connection opens *Keyboard Setup Assistant*;
    close it.
 
@@ -115,7 +121,7 @@ working in either position, because Wi-Fi is not on the USB bus.
 
 | | |
 |---|---|
-| **Status** | what the service reports: USB composition, interface addresses, Wi-Fi, reflexes, running jobs — re-read every five seconds |
+| **Status** | what the service reports: USB composition, interface addresses, Wi-Fi, reflexes, running jobs — re-read every five seconds; whether a computer is on the cable — re-read four times a second |
 | **Cable** | compose a USB gadget and watch the endpoint budget *before* deploying; load a stored USB preset with **L** and cycle with arrows |
 | **Payloads** | list stored HID scripts and run one against the attached host |
 | **Loadouts** | apply a saved bundle of USB, network and reflex settings; pin one to boot with **B**; delete one |

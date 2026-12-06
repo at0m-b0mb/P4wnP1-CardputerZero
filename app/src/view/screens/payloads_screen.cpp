@@ -64,10 +64,17 @@ void run_selected_payload(viewmodel::BaseViewModel& view_model) {
     if (out.ok) {
         // Say where the keystrokes are going, because the engine cannot: it
         // accepts a job whether or not any computer is listening.
-        const bool listening = service::read_usb_link() == service::UsbLink::Connected;
+        const service::UsbLink link = service::read_usb_link();
+        const bool listening = link == service::UsbLink::Connected;
         char buf[96];
         if (listening) {
             std::snprintf(buf, sizeof(buf), "Job %d started: typing into the computer.", out.job_id);
+        }
+        else if (link == service::UsbLink::Silent) {
+            std::snprintf(buf, sizeof(buf), "Job %d started; computer unplugged or asleep.", out.job_id);
+        }
+        else if (link == service::UsbLink::Unconfirmed) {
+            std::snprintf(buf, sizeof(buf), "Job %d started; can't confirm a computer.", out.job_id);
         }
         else {
             std::snprintf(buf, sizeof(buf), "Job %d started, but no computer is connected.", out.job_id);
@@ -104,6 +111,20 @@ PayloadsScreen::PayloadsScreen(viewmodel::BaseViewModel& view_model, app::AssetM
     init();
 }
 
+PayloadsScreen::~PayloadsScreen() {
+    if (link_timer_) {
+        lv_timer_delete(link_timer_);
+        link_timer_ = nullptr;
+    }
+}
+
+void PayloadsScreen::link_timer_cb(lv_timer_t* timer) {
+    auto* self = static_cast<PayloadsScreen*>(lv_timer_get_user_data(timer));
+    if (self && static_cast<int>(service::read_usb_link()) != self->shown_link_) {
+        self->render();
+    }
+}
+
 void PayloadsScreen::state_changed(lv_observer_t* observer, lv_subject_t*) {
     auto* self = static_cast<PayloadsScreen*>(lv_observer_get_user_data(observer));
     if (self) {
@@ -129,6 +150,7 @@ void PayloadsScreen::build_content(lv_obj_t* content) {
     lv_subject_add_observer_obj(view_model().dark_mode_subject(), state_changed, content, this);
 
     render();
+    link_timer_ = lv_timer_create(link_timer_cb, service::kUsbLinkPollMs, this);
 }
 
 void PayloadsScreen::render() {
@@ -138,6 +160,11 @@ void PayloadsScreen::render() {
         return;
     }
     lv_obj_clean(content_);
+
+    // Read once per draw, before any early return, so the link timer knows
+    // what is on screen and does not redraw an unchanged page.
+    const service::UsbLink link = service::read_usb_link();
+    shown_link_ = static_cast<int>(link);
 
     const bool dark = lv_subject_get_int(view_model().dark_mode_subject()) != 0;
     const ThemePalette p = palette(dark);
@@ -180,7 +207,6 @@ void PayloadsScreen::render() {
 
     // --- header: how many, and what is already running ---------------------
     const int count = static_cast<int>(g_payloads.size());
-    const service::UsbLink link = service::read_usb_link();
     char head[48];
     std::snprintf(head, sizeof(head), "Payload %d of %d", cursor + 1, count);
     auto* caption = lv_label_create(content_);
@@ -260,9 +286,20 @@ void PayloadsScreen::render() {
                 tone = p.brass;
             }
             else {
-                message = link == service::UsbLink::HostMode
-                              ? "USB-SW is on HUB: nothing will receive it. Run anyway?"
-                              : "No computer connected. Run anyway?";
+                switch (link) {
+                    case service::UsbLink::HostMode:
+                        message = "USB-SW is on HUB: nothing will receive it. Run anyway?";
+                        break;
+                    case service::UsbLink::Silent:
+                        message = "Computer unplugged or asleep. Run anyway?";
+                        break;
+                    case service::UsbLink::Unconfirmed:
+                        message = "Can't confirm a computer is there. Run anyway?";
+                        break;
+                    default:
+                        message = "No computer connected. Run anyway?";
+                        break;
+                }
                 tone = p.warning;
             }
             break;

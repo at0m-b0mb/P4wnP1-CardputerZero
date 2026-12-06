@@ -198,6 +198,7 @@ mkdir -p "$ROOT/usr/lib/p4wnp1-aloa" \
 install -m 0755 "$PS/share-hotspot.sh" "$ROOT/usr/lib/p4wnp1-aloa/share-hotspot"
 install -m 0755 "$PS/panel-handoff.sh" "$ROOT/usr/lib/p4wnp1-aloa/panel-handoff"
 install -m 0755 "$PS/uninstall.sh" "$ROOT/usr/lib/p4wnp1-aloa/uninstall"
+install -m 0755 "$PS/panel-gate.sh" "$ROOT/usr/lib/p4wnp1-aloa/panel-gate"
 for u in "$PS"/system/*.service "$PS"/system/*.path; do install -m 0644 "$u" "$ROOT/usr/lib/systemd/system/"; done
 for u in "$PS"/user/*;   do install -m 0644 "$u" "$ROOT/usr/lib/systemd/user/"; done
 # Every engine start mints a new token; this drop-in hands it to the panel.

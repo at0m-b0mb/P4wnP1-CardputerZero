@@ -63,7 +63,8 @@ APPLaunch's own `60-applaunch-updater.rules`).
 
 ## What has been checked, with the store's own scripts
 
-Run against `app/dist/P4wnP1_0.9.1_rev1_arm64.deb`:
+Run against `app/dist/P4wnP1_0.9.3_rev1_arm64.deb` (2026-12-06, with the store's scripts as
+of that day):
 
 | check | result |
 |---|---|
@@ -79,7 +80,7 @@ Reproduce, reading the policy straight from the store repository:
 
 ```bash
 gh api repos/CardputerZero/packages/contents/.github/scripts/install_path_policy.py --jq .content | base64 -d > /tmp/install_path_policy.py
-python3 -I /tmp/install_path_policy.py p4wnp1-panel app/dist/P4wnP1_0.9.1_rev1_arm64.deb /tmp/bad.txt
+python3 -I /tmp/install_path_policy.py p4wnp1-panel app/dist/P4wnP1_0.9.3_rev1_arm64.deb /tmp/bad.txt
 test -s /tmp/bad.txt && cat /tmp/bad.txt || echo "no rejected paths"
 ```
 
@@ -133,7 +134,8 @@ That loses boot-time start and the root handoff units, so do it only if the abov
 
 ```bash
 czdev login
-czdev publish --deb app/dist/P4wnP1_0.9.1_rev1_arm64.deb
+cd app    # czdev reads app-builder.json, the screenshots and the icon from here
+czdev publish --deb dist/P4wnP1_0.9.3_rev1_arm64.deb
 ```
 
 3. Post the video in the PR it opens, and wait for a maintainer.
