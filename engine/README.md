@@ -46,9 +46,9 @@ NetworkManager when a network mode is **armed** and starts it again on
 | `/usr/lib/p4wnp1-aloa/panel-handoff`, `share-hotspot` | the panel's root helpers | no |
 | `/usr/lib/systemd/system/p4wnp1_panel-handoff.{path,service}`, `p4wnp1_panel-sharehotspot.service` | the panel's root units | no |
 | `/usr/lib/systemd/user/p4wnp1_panel.service`, `p4wnp1_panel-gate.{service,timer}` | panel auto-start at login | no |
-| `/usr/lib/p4wnp1-aloa/panel-gate` | runs as the user at login, before the launcher draws: opens the panel instead of it when the engine answers, otherwise leaves the launcher | no |
+| `/usr/lib/p4wnp1-aloa/panel-gate` | runs as the user at login, before the launcher draws: opens the panel instead of it when the engine answers and ends the boot splash once the panel has drawn, otherwise leaves the launcher | no |
 | `/usr/lib/NetworkManager/conf.d/90-p4wnp1-uap0.conf` | keeps NetworkManager off `uap0`, the sharing hotspot | no |
-| `/usr/share/polkit-1/rules.d/60-p4wnp1-panel.rules` | lets the `sudo` group start/stop the hotspot unit and NetworkManager, nothing else | no |
+| `/usr/share/polkit-1/rules.d/60-p4wnp1-panel.rules` | lets the `sudo` group start/stop the hotspot unit and NetworkManager, start the two sharing settings and Uninstall, and stop the boot splash (`fb_load.service`), nothing else | no |
 | `/usr/lib/systemd/system/P4wnP1.service.d/50-p4wnp1-panel-handoff.conf` | re-runs the handoff on every engine start (each start mints a new token) | no |
 | `/usr/lib/tmpfiles.d/p4wnp1-panel.conf` | `/run/p4wnp1-panel`, where the panel records a NetworkManager borrow | no |
 

@@ -1,5 +1,5 @@
 // Installed by p4wnp1-aloa. Lets a local administrator (the sudo group) start
-// and stop exactly two units, and START two more, and nothing else:
+// and stop exactly two units, START three more and STOP one, and nothing else:
 //
 //   p4wnp1_panel-sharehotspot.service  the internet-sharing hotspot
 //   NetworkManager.service             borrowed while a USB network mode is armed,
@@ -11,6 +11,12 @@
 //   p4wnp1_panel-uninstall.service     "Uninstall P4wnP1": purges both packages
 //                                      and the panel's per-user state. Fixed job,
 //                                      no input; start only.
+//   fb_load.service                    the CardputerZero image's boot splash.
+//                                      STOP only. It holds the display (DRM
+//                                      master) until it sees APPLaunch running,
+//                                      so when auto-start opens the panel
+//                                      instead, the panel draws behind the logo
+//                                      until the gate stops it.
 //
 // The on-device panel runs unprivileged, as the user APPLaunch runs as: a
 // systemd user service that is not attached to the active seat, so the default
@@ -31,6 +37,12 @@ polkit.addRule(function(action, subject) {
          action.lookup("unit") == "p4wnp1_panel-sharehotspot-localonly.service" ||
          action.lookup("unit") == "p4wnp1_panel-uninstall.service") &&
         action.lookup("verb") == "start" &&
+        subject.isInGroup("sudo")) {
+        return polkit.Result.YES;
+    }
+    if (action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("unit") == "fb_load.service" &&
+        action.lookup("verb") == "stop" &&
         subject.isInGroup("sudo")) {
         return polkit.Result.YES;
     }

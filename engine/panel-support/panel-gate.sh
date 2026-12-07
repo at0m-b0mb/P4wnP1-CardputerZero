@@ -19,15 +19,60 @@
 # At boot the engine has been answering for about 15 s by the time the session
 # starts (measured on the device, 2026-12-06), so the first request decides.
 #
-# NEVER STRAND THE SCREEN: if the panel is missing or does not start, the
-# launcher is started again; no path leaves the owner with no UI. NEVER
-# REPLACE A PANEL THE OWNER OPENED: run by hand later, an open panel is left
-# alone.
+# THE BOOT LOGO HOLDS THE SCREEN. The CardputerZero image draws it with
+# fb_load.service, which keeps the display (DRM master) until it sees APPLaunch
+# running. With APPLaunch skipped it never lets go, and the panel draws behind
+# the logo forever: found on the device, 2026-12-06. So once the panel has drawn
+# its first frame, this stops the splash (the engine's polkit rule allows the
+# sudo group exactly that) and the logo gives way to the panel. APPLaunch also
+# restores the saved brightness as it starts; this does the same.
+#
+# NEVER STRAND THE SCREEN: if the panel is missing or does not start, or the
+# splash cannot be stopped, the launcher is started instead; no path leaves the
+# owner with no UI. NEVER REPLACE A PANEL THE OWNER OPENED: run by hand later,
+# an open panel is left alone.
 set -u
 
 ENGINE=P4wnP1.service
 LAUNCHER=APPLaunch.service
+SPLASH=fb_load.service
 WRAPPER=/usr/lib/p4wnp1_panel/launch
+# Overridable for the package test only, which has no backlight or
+# framebuffer. Nothing is gained by setting them: this runs as the user and
+# can do nothing the user cannot.
+BACKLIGHT=${P4WNP1_GATE_BACKLIGHT:-/sys/class/backlight/backlight}
+FB=${P4WNP1_GATE_FB:-/dev/fb0}
+
+# The saved brightness, or the maximum when none is saved, as APPLaunch's
+# restore_startup_backlight() does. Best effort: a screen at the boot default
+# is still a screen.
+restore_brightness() {
+    [ -w "$BACKLIGHT/brightness" ] || return 0
+    max=$(cat "$BACKLIGHT/max_brightness" 2>/dev/null)
+    case "$max" in '' | *[!0-9]*) return 0 ;; esac
+    saved=$(sed -n 's/.*"brightness"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
+        "$HOME/.config/cardputerzero/config.json" 2>/dev/null | head -n 1)
+    target=$max
+    if [ -n "$saved" ] && [ "$saved" -gt 0 ] && [ "$saved" -lt "$max" ]; then
+        target=$saved
+    fi
+    echo "$target" >"$BACKLIGHT/brightness" 2>/dev/null || true
+}
+
+# Wait for the panel's first frame (the framebuffer stops being blank; at most
+# 5 s), then stop the splash, so the logo gives way to the panel and not to a
+# black screen. 108800 bytes is the whole screen: 320 x 170 at 16 bits. A
+# framebuffer that cannot be read counts as drawn. Fails only if the splash
+# holds the screen and could not be stopped.
+release_splash() {
+    [ "$(systemctl show -p SubState --value "$SPLASH" 2>/dev/null)" = running ] || return 0
+    n=0
+    while cmp -s -n 108800 "$FB" /dev/zero && [ "$n" -lt 50 ]; do
+        sleep 0.1
+        n=$((n + 1))
+    done
+    systemctl --no-ask-password stop "$SPLASH"
+}
 
 if [ ! -x "$WRAPPER" ] || [ ! -x /usr/bin/p4wnp1_panel ]; then
     echo "panel-gate: the panel is not installed; leaving the launcher"
@@ -68,11 +113,20 @@ fi
 # keeps its Restart=always from bringing it back; the panel's wrapper starts it
 # again when the panel closes.
 systemctl --user stop "$LAUNCHER" 2>/dev/null || true
-if systemctl --user start p4wnp1_panel.service; then
+restore_brightness
+if ! systemctl --user start p4wnp1_panel.service; then
+    echo "panel-gate: the panel did not start; reopening the launcher"
+    # --no-block: the launcher is ordered after this unit, so waiting for its
+    # start from in here would wait for ourselves.
+    systemctl --user --no-block start "$LAUNCHER" 2>/dev/null || true
     exit 0
 fi
-echo "panel-gate: the panel did not start; reopening the launcher"
-# --no-block: the launcher is ordered after this unit, so waiting for its
-# start from in here would wait for ourselves.
+if release_splash; then
+    exit 0
+fi
+# The panel is running behind a logo nobody can remove. The launcher makes the
+# splash let go by itself, so close the panel and open that instead.
+echo "panel-gate: could not stop the boot splash, which would hide the panel; opening the launcher instead"
+systemctl --user stop p4wnp1_panel.service 2>/dev/null || true
 systemctl --user --no-block start "$LAUNCHER" 2>/dev/null || true
 exit 0

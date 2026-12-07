@@ -171,9 +171,12 @@ fi
 # The gate's decisions, with the commands it calls replaced: curl answers on
 # the Nth request (never, without up-at), sleep returns at once, pgrep finds a
 # panel when panel-open exists, and systemctl records every call, reports the
-# engine's unit as engine-state/engine-enabled say, and fails to start the
-# panel when panel-fails exists. The panel's files are stand-ins when the
-# panel is not installed here.
+# engine's unit as engine-state/engine-enabled say, fails to start the panel
+# when panel-fails exists, reports the boot splash (fb_load) as splash says and
+# fails to stop it when splash-stop-fails exists. The framebuffer and the
+# backlight are files (P4WNP1_GATE_FB, P4WNP1_GATE_BACKLIGHT); sleep "draws"
+# into that framebuffer on its Nth call when draw-at says N. The panel's files
+# are stand-ins when the panel is not installed here.
 FB=/tmp/gate-bin; S=/tmp/gate-state; mkdir -p "$FB" "$S"
 cat >"$FB/curl" <<'FAKE'
 #!/bin/sh
@@ -183,6 +186,9 @@ FAKE
 cat >"$FB/sleep" <<'FAKE'
 #!/bin/sh
 echo "$*" >>/tmp/gate-state/sleeps
+if [ -f /tmp/gate-state/draw-at ] && [ "$(wc -l </tmp/gate-state/sleeps)" -ge "$(cat /tmp/gate-state/draw-at)" ]; then
+    printf '\377' | dd of=/tmp/gate-fb bs=1 seek=50000 conv=notrunc 2>/dev/null
+fi
 FAKE
 cat >"$FB/pgrep" <<'FAKE'
 #!/bin/sh
@@ -195,7 +201,11 @@ echo "$*" >>/tmp/gate-state/calls
 case "$*" in
     "is-active P4wnP1.service")  s=$(cat /tmp/gate-state/engine-state); echo "$s"; [ "$s" = active ] ;;
     "is-enabled P4wnP1.service") s=$(cat /tmp/gate-state/engine-enabled); echo "$s"; [ "$s" = enabled ] ;;
-    "--user start p4wnp1_panel.service") [ ! -f /tmp/gate-state/panel-fails ] ;;
+    "--user start p4wnp1_panel.service")
+        cat /tmp/gate-bl/brightness >/tmp/gate-state/bl-at-panel 2>/dev/null
+        [ ! -f /tmp/gate-state/panel-fails ] ;;
+    "show -p SubState --value fb_load.service") cat /tmp/gate-state/splash ;;
+    "--no-ask-password stop fb_load.service") [ ! -f /tmp/gate-state/splash-stop-fails ] ;;
 esac
 FAKE
 chmod +x "$FB"/*
@@ -207,13 +217,35 @@ for f in /usr/lib/p4wnp1_panel/launch /usr/bin/p4wnp1_panel; do
     fi
 done
 gate() {  # gate <engine answers on request N, or ""> <panel open: yes|no> [engine is-active] [engine is-enabled] [panel start fails: yes]
+    # Set in front of the call: SPLASH_STATE (fb_load's SubState, default
+    # dead), SPLASH_STOP=fails, FRAME=blank|drawn|missing (default blank),
+    # DRAW_AT=N, SAVED_BL=N (the owner's saved brightness), NO_BL=yes.
     rm -f "$S"/*
     if [ -n "$1" ]; then echo "$1" >"$S/up-at"; fi
     if [ "$2" = yes ]; then touch "$S/panel-open"; fi
     echo "${3:-active}" >"$S/engine-state"
     echo "${4:-enabled}" >"$S/engine-enabled"
     if [ "${5:-}" = yes ]; then touch "$S/panel-fails"; fi
-    PATH="$FB:$PATH" "$G" >"$S/out" 2>&1
+    echo "${SPLASH_STATE:-dead}" >"$S/splash"
+    if [ "${SPLASH_STOP:-}" = fails ]; then touch "$S/splash-stop-fails"; fi
+    if [ -n "${DRAW_AT:-}" ]; then echo "$DRAW_AT" >"$S/draw-at"; fi
+    rm -f /tmp/gate-fb
+    case "${FRAME:-blank}" in
+        blank) head -c 108800 /dev/zero >/tmp/gate-fb ;;
+        drawn) head -c 108800 /dev/zero >/tmp/gate-fb
+               printf '\377' | dd of=/tmp/gate-fb bs=1 seek=50000 conv=notrunc 2>/dev/null ;;
+    esac
+    rm -rf /tmp/gate-bl /tmp/gate-home; mkdir -p /tmp/gate-home
+    if [ "${NO_BL:-}" != yes ]; then
+        mkdir -p /tmp/gate-bl; echo 100 >/tmp/gate-bl/max_brightness; echo 75 >/tmp/gate-bl/brightness
+    fi
+    if [ -n "${SAVED_BL:-}" ]; then
+        mkdir -p /tmp/gate-home/.config/cardputerzero
+        printf '{\n    "volume": 30,\n    "screensaver_brightness": 5,\n    "brightness": %s\n}\n' "$SAVED_BL" \
+            >/tmp/gate-home/.config/cardputerzero/config.json
+    fi
+    HOME=/tmp/gate-home P4WNP1_GATE_FB=/tmp/gate-fb P4WNP1_GATE_BACKLIGHT=/tmp/gate-bl \
+        PATH="$FB:$PATH" "$G" >"$S/out" 2>&1
     echo $? >"$S/rc"
 }
 line() { grep -nx -- "$1" "$S/calls" | head -1 | cut -d: -f1; }
@@ -249,9 +281,54 @@ gate 1 no
 mv /usr/bin/p4wnp1_panel.away /usr/bin/p4wnp1_panel
 no    "no panel installed: the gate touches nothing" '[ -e $S/curls ] || [ -e $S/calls ]'
 check "...and says so"                            'grep -q "not installed" $S/out'
+
+# The boot splash. The image's fb_load keeps the display until APPLaunch runs,
+# so with the launcher skipped the panel drew behind the logo forever (the
+# device, 2026-12-06). The gate ends it once the panel has drawn, and when it
+# cannot, opens the launcher, which ends it by itself.
+STOP="--no-ask-password stop fb_load.service"
+check "cmp is here for the frame check (diffutils is essential)" 'command -v cmp'
+check "polkit lets the sudo group stop the splash" 'awk "/lookup\\(\"unit\"\\) == \"fb_load.service\"/,/return/" $R | grep -q "lookup(\"verb\") == \"stop\"" && awk "/lookup\\(\"unit\"\\) == \"fb_load.service\"/,/return/" $R | grep -q "isInGroup(\"sudo\")"'
+no    "...and never start it"                     'awk "/lookup\\(\"unit\"\\) == \"fb_load.service\"/,/return/" $R | grep -q "\"start\""'
+gate 1 no
+check "no splash on screen: the gate only asks"   'grep -qx "show -p SubState --value fb_load.service" $S/calls'
+no    "...and stops nothing"                      'grep -q "stop fb_load" $S/calls'
+SPLASH_STATE=running FRAME=drawn gate 1 no
+check "splash up: it is stopped once the panel runs" '[ "$(line "--user start p4wnp1_panel.service")" -lt "$(line "$STOP")" ]'
+check "...at once when the panel has drawn"       '[ ! -e $S/sleeps ] && [ "$(cat $S/rc)" -eq 0 ]'
+no    "...and the panel stays"                    'grep -q -- "--user stop p4wnp1_panel.service" $S/calls || grep -q -- "--no-block start APPLaunch" $S/calls'
+SPLASH_STATE=running DRAW_AT=3 gate 1 no
+check "a panel still drawing: it waits for the first frame" '[ "$(wc -l <$S/sleeps)" -eq 3 ] && [ "$(sort -u $S/sleeps)" = 0.1 ] && grep -qx -- "$STOP" $S/calls'
+SPLASH_STATE=running gate 1 no
+check "a panel that never draws: the splash goes after 5 s" '[ "$(wc -l <$S/sleeps)" -eq 50 ] && grep -qx -- "$STOP" $S/calls'
+SPLASH_STATE=running FRAME=missing gate 1 no
+check "an unreadable framebuffer: no wait, the splash goes" '[ ! -e $S/sleeps ] && grep -qx -- "$STOP" $S/calls'
+SPLASH_STATE=running FRAME=drawn SPLASH_STOP=fails gate 1 no
+check "the splash cannot be stopped: the panel closes" '[ "$(line "$STOP")" -lt "$(line "--user stop p4wnp1_panel.service")" ]'
+check "...and the launcher opens, which ends the splash" '[ "$(line "--user stop p4wnp1_panel.service")" -lt "$(line "--user --no-block start APPLaunch.service")" ]'
+check "...without failing the unit, and it says why" '[ "$(cat $S/rc)" -eq 0 ] && grep -q "could not stop the boot splash" $S/out'
+SPLASH_STATE=running gate 1 no active enabled yes
+no    "the panel fails to start: the splash is left to the launcher" 'grep -q "stop fb_load" $S/calls'
+SPLASH_STATE=running gate "" no
+no    "the engine is silent: the splash is left to the launcher" 'grep -q "fb_load" $S/calls'
+
+# Brightness. APPLaunch restores the saved brightness as it starts (the boot
+# default is 75 of 100); with the launcher skipped the gate does it instead.
+gate 1 no
+check "the panel opens at full brightness when none is saved" '[ "$(cat $S/bl-at-panel)" = 100 ]'
+SAVED_BL=40 gate 1 no
+check "...or at the brightness the owner saved"   '[ "$(cat $S/bl-at-panel)" = 40 ]'
+SAVED_BL=0 gate 1 no
+check "...never at a saved 0, a dark screen"      '[ "$(cat $S/bl-at-panel)" = 100 ]'
+SAVED_BL=250 gate 1 no
+check "...nor above the maximum"                  '[ "$(cat $S/bl-at-panel)" = 100 ]'
+SAVED_BL=40 gate "" no
+check "the launcher, left to open, sets its own"  '[ "$(cat /tmp/gate-bl/brightness)" = 75 ]'
+NO_BL=yes gate 1 no
+check "no backlight: the panel still opens"       'grep -qx -- "--user start p4wnp1_panel.service" $S/calls && [ "$(cat $S/rc)" -eq 0 ]'
 for f in $STANDIN; do rm -f "$f"; done
 rmdir /usr/lib/p4wnp1_panel 2>/dev/null || true
-rm -rf "$FB" "$S"
+rm -rf "$FB" "$S" /tmp/gate-fb /tmp/gate-bl /tmp/gate-home
 
 
 echo

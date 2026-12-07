@@ -120,7 +120,8 @@ inside a nested `.deb`, so this has to be **disclosed**, not discovered. The PR 
 > installing; the owner types their password, which goes once to `sudo -S` and is never stored.
 > The root helper installs only that bundled file, after checking its SHA-256. The engine adds
 > root services: `P4wnP1.service` (starts at boot), a first-run credential handoff, and a
-> polkit rule letting the `sudo` group start/stop the sharing hotspot. System > Uninstall
+> polkit rule letting the `sudo` group start/stop the sharing hotspot and stop the image's boot
+> splash (`fb_load.service`, so auto-start can show the panel). System > Uninstall
 > P4wnP1 removes both. Happy to change the delivery if you prefer another shape.
 
 Fallback if the maintainers refuse it: Mountable-style. Ship the engine inside the store package

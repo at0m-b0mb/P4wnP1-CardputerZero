@@ -17,12 +17,15 @@ Before=APPLaunch.service
 [Service]
 Type=oneshot
 # Opens the panel, and cancels the launcher's start, when the engine answers;
-# otherwise exits and the launcher opens as usual. No engine, no panel
-# package, or a panel already open: it changes nothing.
+# then ends the image's boot splash (fb_load.service), which would otherwise
+# keep the logo over the panel. Otherwise exits and the launcher opens as
+# usual. No engine, no panel package, or a panel already open: it changes
+# nothing.
 ExecStart=/usr/lib/p4wnp1-aloa/panel-gate
 # Once a session: after it ran, the unit stays active, so the timer's own
 # trigger and any later start of the timer do not run it again.
 RemainAfterExit=yes
 # The launcher waits on this, so keep it short. The gate's own worst case is
-# 10 tries of at most 1.5 s (a 1 s request and a 0.5 s pause).
+# 10 tries of at most 1.5 s (a 1 s request and a 0.5 s pause), then 5 s for
+# the panel's first frame.
 TimeoutStartSec=30s
