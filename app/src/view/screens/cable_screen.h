@@ -71,10 +71,6 @@ void cycle_usb_preset(int direction);
 // Whether the selection exceeds the endpoint budget. Checked before the
 // confirm is even offered, so the operator is stopped by the panel with a
 // readable reason rather than by the service with an arithmetic one.
-// True when the current selection includes a function that brings up usbeth,
-// and so will pause NetworkManager on deploy.
-bool selection_carries_network(const viewmodel::BaseViewModel& view_model);
-
 bool selection_over_budget(const viewmodel::BaseViewModel& view_model);
 
 CableAction cable_action();
@@ -97,8 +93,9 @@ struct AfterDeploy {
 };
 AfterDeploy reconcile_network_after_deploy(service::RpcClient& client);
 
-// Step the mass-storage disk on: each image in turn, then an empty drive.
-void cycle_disk();
+// D: choose the mass-storage disk, only while Mass storage is on: each image
+// in turn, then an empty drive (pick_disk). With it off, D does nothing.
+void choose_disk(viewmodel::BaseViewModel& view_model);
 
 // How many images the last listing found.
 int disk_count();

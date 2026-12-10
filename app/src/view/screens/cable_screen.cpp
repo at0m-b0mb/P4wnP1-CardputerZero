@@ -156,7 +156,8 @@ AfterDeploy reconcile_network_after_deploy(service::RpcClient& client) {
         after.note = "Deployed. Networking not checked: no gadget reading.";
         return after;
     }
-    const bool armed = service::carries_network(after.on);
+    const bool armed =
+        service::netcustody::want_armed_for_gadget(service::carries_network(after.on));
     const service::netcustody::Outcome custody =
         service::netcustody::reconcile_now(service::netcustody::system_effects(), armed);
     after.note = service::netcustody::custody_note(armed, custody);
@@ -167,14 +168,12 @@ void reset_cable_action() {
     g_cable_action = CableAction::Compose;
 }
 
-void cycle_disk() {
-    const int n = static_cast<int>(g_disks.size());
-    if (n == 0) {
-        g_disk_index = -1;
-        return;
-    }
-    // -1 (empty) -> 0 -> ... -> n-1 -> -1
-    g_disk_index = (g_disk_index + 1 >= n) ? -1 : g_disk_index + 1;
+void choose_disk(viewmodel::BaseViewModel& view_model) {
+    // The rule is pick_disk (cable_follow.h): D works only while Mass storage
+    // is on, so a disk is never chosen that the deploy would leave out.
+    const DiskPick pick = pick_disk(view_model.gadget_mask(), 1 << kUmsRow, g_disk_index,
+                                    static_cast<int>(g_disks.size()));
+    g_disk_index = pick.index;
 }
 
 int disk_count() { return static_cast<int>(g_disks.size()); }
@@ -200,10 +199,10 @@ void deploy_selected(viewmodel::BaseViewModel& view_model) {
     g_last_error = out.error;
 
     if (out.ok) {
-        // The deploy decided whether P4wnP1 now wants the network stack, so
-        // this is the moment networking is armed or handed back -- not
-        // install time, and not a separate switch the operator has to
-        // remember. A keyboard-only gadget gives it back.
+        // NetworkManager is no longer paused for a network gadget
+        // (want_armed_for_gadget): it keeps wlan0, and the engine package
+        // keeps it off usb0/usb1/usbeth. The reconcile still runs, so a
+        // device an older panel left paused gets NetworkManager back here.
         //
         // A custody failure does NOT fail the deploy: the gadget really is
         // deployed, and saying otherwise would be the larger lie. It is
@@ -214,24 +213,14 @@ void deploy_selected(viewmodel::BaseViewModel& view_model) {
         // step that failed (custody_note). Every failure used to read "Wi-Fi
         // left running, as it was" -- including a hand-back whose START
         // failed, which leaves NetworkManager DOWN.
-        const bool armed = service::carries_network(keys);
+        const bool armed =
+            service::netcustody::want_armed_for_gadget(service::carries_network(keys));
         const service::netcustody::Outcome custody =
             service::netcustody::reconcile_now(service::netcustody::system_effects(), armed);
         g_custody_note = service::netcustody::custody_note(armed, custody);
     }
 
     view_model.set_deploy_state(out.ok ? 3 : 4);
-}
-
-bool selection_carries_network(const viewmodel::BaseViewModel& view_model) {
-    const int32_t mask = const_cast<viewmodel::BaseViewModel&>(view_model).gadget_mask();
-    std::vector<std::string> keys;
-    for (int i = 0; i < kGadgetRows; ++i) {
-        if (mask & (1 << i)) {
-            keys.emplace_back(kFunctions[static_cast<std::size_t>(i)].key);
-        }
-    }
-    return service::carries_network(keys);
 }
 
 bool selection_over_budget(const viewmodel::BaseViewModel& view_model) {
@@ -632,9 +621,7 @@ void CableScreen::render() {
                 message = preset_prompt.c_str();
                 tone = p.brass;
             } else {
-                message = selection_carries_network(view_model())
-                              ? "Deploy? USB re-enumerates and NetworkManager pauses."
-                              : "Deploy? The host's USB link re-enumerates.";
+                message = "Deploy? The host's USB link re-enumerates.";
                 tone = p.brass;
             }
             break;
@@ -662,9 +649,14 @@ void CableScreen::render() {
             if (over) {
                 message = "Over budget. Turn something off before deploying.";
                 tone = p.error;
-            } else if (ums_ticked(mask) || cursor == kUmsRow) {
-                // The disk line, whenever mass storage is on or under the
-                // cursor: the one setting this page has beyond on and off.
+            } else if (!ums_ticked(mask) && cursor == kUmsRow) {
+                // D picks a disk only while Mass storage is on, so it is not
+                // offered here: say how to turn it on instead.
+                message = "Mass storage is off. Space turns it on.";
+                tone = p.text_disabled;
+            } else if (ums_ticked(mask)) {
+                // The disk line, whenever mass storage is on: the one setting
+                // this page has beyond on and off.
                 if (!g_disks_listed) {
                     message = "Disk: the service did not list images.";
                     tone = p.warning;
@@ -674,7 +666,7 @@ void CableScreen::render() {
                 } else {
                     preset_prompt = "Disk: " + disk_label() + "   D change";
                     message = preset_prompt.c_str();
-                    tone = ums_ticked(mask) ? p.text_secondary : p.text_disabled;
+                    tone = p.text_secondary;
                 }
             } else if (deployed_mask_ >= 0 && mask == deployed_mask_) {
                 // What is on the cable now, and whether a computer is on the

@@ -120,6 +120,21 @@ check "VERSION recorded"                   '[ -s /var/lib/p4wnp1/VERSION ]'
 check "dnsmasq binary present for the engine" '[ -x /usr/sbin/dnsmasq ]'
 no    "no system dnsmasq.service pulled in"   '[ -e /usr/lib/systemd/system/dnsmasq.service ] || [ -e /lib/systemd/system/dnsmasq.service ]'
 
+# NetworkManager keeps running for wlan0 (the home Wi-Fi, the remote-control
+# path) and stays off every interface P4wnP1 runs itself. The panel used to
+# STOP NetworkManager whenever a USB network function was deployed, which
+# took wlan0 down with it. One file: a second one setting unmanaged-devices
+# would replace this list, not add to it.
+NMC=/usr/lib/NetworkManager/conf.d/90-p4wnp1-unmanaged.conf
+NML="$(grep -h "^unmanaged-devices=" /usr/lib/NetworkManager/conf.d/*.conf 2>/dev/null)"
+check "NM drop-in installed"                   '[ -f $NMC ]'
+for i in uap0 usb0 usb1 usbeth bteth; do
+check "NM leaves $i to P4wnP1"                 "printf '%s' \"\$NML\" | tr ';=' '\\n\\n' | grep -qx interface-name:$i"
+done
+no    "NM still manages wlan0"                 "printf '%s' \"\$NML\" | grep -q wlan0"
+check "only one file sets unmanaged-devices"   '[ "$(grep -l "^unmanaged-devices=" /usr/lib/NetworkManager/conf.d/*.conf | wc -l)" -eq 1 ]'
+no    "the old uap0-only drop-in is gone"      '[ -e /usr/lib/NetworkManager/conf.d/90-p4wnp1-uap0.conf ]'
+
 # "Share internet": two oneshot units with the choice baked in, startable by
 # the sudo group and nothing more. The panel must never get a way to hand root
 # an argument, so the ExecStart lines are fixed and the grant is `start` only.

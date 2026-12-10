@@ -6,6 +6,7 @@
 #include <cstdio>
 
 using screen::follow_cable;
+using screen::pick_disk;
 
 static int failures = 0;
 static void expect(bool ok, const char* what) {
@@ -36,6 +37,30 @@ int main() {
     auto always_cable = [](int, int, int fresh) { return fresh; };
     expect(always_cable(kbd | rndis | mouse, kbd | rndis, kbd | ums) != (kbd | rndis | mouse),
            "control: an always-follow rule would lose the owner's edit");
+
+    // D with Mass storage OFF, the reported case: it used to step the disk
+    // while the function stayed off, so the deploy carried no drive.
+    {
+        const auto r = pick_disk(kbd, ums, -1, 2);
+        expect(!r.changed && r.index == -1, "D with mass storage off does nothing");
+        const auto k = pick_disk(kbd, ums, 0, 2);
+        expect(!k.changed && k.index == 0, "D with mass storage off leaves the disk alone");
+    }
+    // D with Mass storage ON steps the images, then the empty drive.
+    {
+        expect(pick_disk(kbd | ums, ums, -1, 2).index == 0, "on: empty drive -> first image");
+        expect(pick_disk(kbd | ums, ums, 0, 2).index == 1, "on: next image");
+        expect(pick_disk(kbd | ums, ums, 1, 2).index == -1, "on: last image -> empty drive");
+        expect(pick_disk(kbd | ums, ums, 1, 2).changed, "on: a step is a change");
+    }
+    expect(!pick_disk(kbd | ums, ums, -1, 0).changed, "on, no images: nothing to pick");
+
+    // Control: the old D stepped the disk whatever the toggles said.
+    auto old_d = [](int, int, int index, int n) {
+        return screen::DiskPick{true, (index + 1 >= n) ? -1 : index + 1};
+    };
+    expect(old_d(kbd, ums, -1, 2).changed,
+           "control: the old D changed the disk with mass storage off, the bug");
 
     std::printf("\n%s\n", failures == 0 ? "ALL PASS" : "FAILURES");
     return failures == 0 ? 0 : 1;

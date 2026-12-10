@@ -72,4 +72,17 @@ Plan reconcile(const Observed& observed);
 // the handful a human thought to write.
 bool plan_is_safe(const Observed& observed, const Plan& plan);
 
+// Whether a deploy should pause NetworkManager for what is now on the cable.
+// Never, since 0.9.5. Pausing it for a USB network function (RNDIS, CDC ECM)
+// also took wlan0 down, the home Wi-Fi and the only way to reach the device
+// remotely. The engine package now tells NetworkManager to leave usb0, usb1,
+// usbeth and bteth alone (/usr/lib/NetworkManager/conf.d/
+// 90-p4wnp1-unmanaged.conf), which is all the pause was for. Deploys still
+// reconcile with this answer, so a device an older panel left paused gets
+// NetworkManager back on its next deploy (and at the panel's start).
+inline bool want_armed_for_gadget(bool carries_network) {
+    (void)carries_network;
+    return false;
+}
+
 } // namespace service::netcustody

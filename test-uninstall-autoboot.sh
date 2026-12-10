@@ -36,7 +36,9 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FULL=0
 [ "${1:-}" = --full ] && FULL=1
 PANEL_DEB="$(ls "$HERE"/app/dist/*_arm64.deb 2>/dev/null | sort -V | tail -1 || true)"
-ENGINE_DEB="$(ls "$HERE"/engine/dist/p4wnp1-aloa_*_arm64.deb 2>/dev/null | sort -V | tail -1 || true)"
+# Newest BUILT, as engine/test-package.sh picks it: sort -V ranks 0.9.4 after
+# 0.9.4-1 ('_' sorts after '-'), so it tested the older package.
+ENGINE_DEB="${ENGINE_DEB:-$(ls -t "$HERE"/engine/dist/p4wnp1-aloa_*_arm64.deb 2>/dev/null | head -1 || true)}"
 
 docker run --rm --pull=never -i --platform linux/arm64 \
     -e FULL="$FULL" \

@@ -18,7 +18,8 @@ case "$1" in
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload || true
     fi
-    # Forget the uap0 drop-in that just went away (a reload, never a restart).
+    # Forget the unmanaged-devices drop-in that just went away (a reload,
+    # never a restart).
     nmcli general reload conf >/dev/null 2>&1 || true
     echo "p4wnp1-aloa: removed. Your templates, payloads and images are still in $LIVE."
     echo "             'apt purge p4wnp1-aloa' deletes those too."

@@ -136,7 +136,7 @@ That loses boot-time start and the root handoff units, so do it only if the abov
 ```bash
 czdev login
 cd app    # czdev reads app-builder.json, the screenshots and the icon from here
-czdev publish --deb dist/P4wnP1_0.9.4_rev1_arm64.deb
+czdev publish --deb dist/P4wnP1_0.9.5_rev1_arm64.deb
 ```
 
 3. Post the video in the PR it opens, and wait for a maintainer.

@@ -206,7 +206,7 @@ mkdir -p "$ROOT/usr/lib/systemd/system/P4wnP1.service.d" "$ROOT/usr/lib/tmpfiles
 install -m 0644 "$PS/system/P4wnP1.service.d/50-p4wnp1-panel-handoff.conf" \
     "$ROOT/usr/lib/systemd/system/P4wnP1.service.d/50-p4wnp1-panel-handoff.conf"
 install -m 0644 "$PS/p4wnp1-panel.tmpfiles" "$ROOT/usr/lib/tmpfiles.d/p4wnp1-panel.conf"
-install -m 0644 "$PS/nm-uap0-unmanaged.conf" "$ROOT/usr/lib/NetworkManager/conf.d/90-p4wnp1-uap0.conf"
+install -m 0644 "$PS/nm-unmanaged.conf" "$ROOT/usr/lib/NetworkManager/conf.d/90-p4wnp1-unmanaged.conf"
 install -m 0644 "$PS/60-p4wnp1-panel.rules" "$ROOT/usr/share/polkit-1/rules.d/60-p4wnp1-panel.rules"
 
 install -m 0644 "$HERE/README.md" "$ROOT/usr/share/doc/p4wnp1-aloa/README.md"

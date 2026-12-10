@@ -544,7 +544,7 @@ private:
                     // The mass-storage disk. Local only, like the toggles:
                     // nothing reaches the host until a deploy is confirmed.
                     if (view_model_.deploy_state() == 0) {
-                        screen::cycle_disk();
+                        screen::choose_disk(view_model_);
                         view_model_.notify_deploy_state();
                     }
                     return true;

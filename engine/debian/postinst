@@ -181,14 +181,15 @@ case "$1" in
     # it now.
     systemd-tmpfiles --create /usr/lib/tmpfiles.d/p4wnp1-panel.conf >/dev/null 2>&1 || true
 
-    # Pick up the drop-in that keeps NetworkManager off uap0, the sharing
-    # hotspot's interface. This changes no service state: a config RELOAD, not
-    # a restart (a restart would drop the wlan0 uplink), and it touches only an
-    # interface that exists while the hotspot is up.
+    # Pick up the drop-in that keeps NetworkManager off the interfaces P4wnP1
+    # runs itself: uap0 (the sharing hotspot) and usb0, usb1, usbeth, bteth
+    # (the gadget's network). This changes no service state: a config RELOAD,
+    # not a restart (a restart would drop the wlan0 uplink), and wlan0 is not
+    # on the list.
     nmcli general reload conf >/dev/null 2>&1 || true
 
-    echo "p4wnp1-aloa: installed. NetworkManager was NOT disabled -- this package"
-    echo "             borrows networking only while a mode is armed."
+    echo "p4wnp1-aloa: installed. NetworkManager was NOT disabled: it keeps wlan0,"
+    echo "             and leaves P4wnP1's own interfaces (usb0, usb1, usbeth, bteth, uap0) alone."
     if [ -z "$(ls -A /sys/class/udc 2>/dev/null)" ]; then
         echo "             USB gadget mode needs 'dtoverlay=dwc2' in config.txt and a reboot."
     fi

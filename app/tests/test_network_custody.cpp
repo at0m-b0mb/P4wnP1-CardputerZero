@@ -155,6 +155,26 @@ int main() {
               "a debt against a running NetworkManager is just cleared");
     }
 
+    {
+        // Since 0.9.5 a deploy never pauses NetworkManager: pausing it for a
+        // USB network function took wlan0, the remote-control path, down too.
+        check(!want_armed_for_gadget(true), "a network gadget no longer pauses NetworkManager");
+        check(!want_armed_for_gadget(false), "nor does any other gadget");
+        // A device an older panel left paused: the deploy's reconcile, made
+        // with that answer, starts NetworkManager and then clears the debt.
+        Observed o; o.marker_present = true; o.nm_running = false;
+        o.want_armed = want_armed_for_gadget(true);
+        const Plan p = reconcile(o);
+        check(p.contains(Step::StartNetworkManager) && p.contains(Step::ClearMarker) &&
+                  !p.contains(Step::StopNetworkManager),
+              "a paused device gets NetworkManager back on its next network deploy");
+        // Control: the old rule (armed whenever a network function is on)
+        // would stop a running NetworkManager, the reported bug.
+        Observed old; old.nm_running = true; old.want_armed = true;
+        check(reconcile(old).contains(Step::StopNetworkManager),
+              "control: arming for a network gadget stops NetworkManager");
+    }
+
     std::printf("\n%s\n", failures == 0 ? "ALL CUSTODY CHECKS PASS" : "CUSTODY FAILURES PRESENT");
     return failures == 0 ? 0 : 1;
 }
