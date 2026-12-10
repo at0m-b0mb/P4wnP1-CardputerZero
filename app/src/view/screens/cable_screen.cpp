@@ -14,6 +14,7 @@
 #include "token_source.h"
 #include "theme.h"
 #include "ui_const.h"
+#include "usb_link.h"
 
 #include <array>
 #include <cstdio>
@@ -107,7 +108,42 @@ int32_t mask_from_keys(const std::vector<std::string>& on) {
     return mask;
 }
 
+// "name|1" for a CD-ROM image, "name|0" for a flash drive, "" for an empty
+// drive: one string to compare what is chosen with what is deployed.
+std::string disk_key(const service::UmsDisk* d) {
+    if (!d || d->file.empty()) {
+        return "";
+    }
+    // The engine stores the bare name; an older one may hold a full path.
+    const std::size_t slash = d->file.find_last_of('/');
+    const std::string base = slash == std::string::npos ? d->file : d->file.substr(slash + 1);
+    return base + (d->cdrom ? "|1" : "|0");
+}
+
+// Where the listing holds the deployed disk, or -1 (empty, or not listed).
+int index_of_disk(const std::string& key) {
+    for (std::size_t i = 0; i < g_disks.size(); ++i) {
+        if (!key.empty() && disk_key(&g_disks[i]) == key) {
+            return static_cast<int>(i);
+        }
+    }
+    return -1;
+}
+
+void list_disks(service::RpcClient& client) {
+    g_disks.clear();
+    const service::Listing flash = client.list_ums_images(false);
+    const service::Listing cds = client.list_ums_images(true);
+    g_disks_listed = flash.ok && cds.ok;
+    for (const auto& n : flash.items) g_disks.push_back({n, false});
+    for (const auto& n : cds.items) g_disks.push_back({n, true});
+}
+
+// The disk the service last said is in the drive (disk_key form).
+std::string g_deployed_disk;
+
 } // namespace
+
 
 AfterDeploy reconcile_network_after_deploy(service::RpcClient& client) {
     // Read back what is on the cable NOW, rather than trusting what was
@@ -266,6 +302,90 @@ CableScreen::CableScreen(viewmodel::BaseViewModel& view_model, app::AssetManager
     init();
 }
 
+CableScreen::~CableScreen() {
+    // A timer that outlived the page would fire against a destroyed object.
+    if (poll_timer_) {
+        lv_timer_delete(poll_timer_);
+        poll_timer_ = nullptr;
+    }
+    if (link_timer_) {
+        lv_timer_delete(link_timer_);
+        link_timer_ = nullptr;
+    }
+}
+
+void CableScreen::poll_timer_cb(lv_timer_t* timer) {
+    auto* self = static_cast<CableScreen*>(lv_timer_get_user_data(timer));
+    if (self) {
+        self->poll();
+    }
+}
+
+void CableScreen::link_timer_cb(lv_timer_t* timer) {
+    auto* self = static_cast<CableScreen*>(lv_timer_get_user_data(timer));
+    if (self) {
+        self->refresh_link();
+    }
+}
+
+// Follow the cable while the page is open. Only when idle: a question or a
+// result on the band belongs to the owner until they answer or dismiss it,
+// and a deploy in flight is the page's own.
+void CableScreen::poll() {
+    if (view_model().deploy_state() != 0 || g_cable_action != CableAction::Compose) {
+        return;
+    }
+    service::RpcClient client(api_base(), token_path());
+    // Short: this runs on the UI thread, and a stalled service must not make
+    // the keys lag. A missed reading is simply tried again next time.
+    client.set_timeout_ms(600);
+    std::vector<std::string> on;
+    if (!client.deployed_functions(on)) {
+        return;
+    }
+    const int32_t fresh = mask_from_keys(on);
+    bool changed = fresh != deployed_mask_;
+    const int32_t selection = view_model().gadget_mask();
+    const int32_t next = follow_cable(selection, deployed_mask_, fresh);
+    deployed_mask_ = fresh;
+
+    service::UmsDisk now;
+    if (client.deployed_ums(now)) {
+        const std::string key = disk_key(&now);
+        if (key != g_deployed_disk) {
+            // The disk follows the cable on the same terms as the toggles:
+            // a choice the owner made with D and has not deployed is kept.
+            const bool disk_untouched = disk_key(chosen_disk()) == g_deployed_disk;
+            g_deployed_disk = key;
+            if (disk_untouched) {
+                if (!key.empty() && index_of_disk(key) < 0) {
+                    list_disks(client);  // an image added since the page opened
+                }
+                g_disk_index = index_of_disk(key);
+            }
+            changed = true;
+        }
+    }
+
+    if (next != selection) {
+        view_model().set_gadget_mask(next);  // the observer redraws
+    }
+    else if (changed) {
+        render();  // the footer says whether the toggles match the cable
+    }
+}
+
+// Redraw when the computer on the other end comes or goes: the footer and the
+// result of a deploy both say whether one is there.
+void CableScreen::refresh_link() {
+    const int link = static_cast<int>(service::read_usb_link());
+    if (link == shown_link_) {
+        return;
+    }
+    shown_link_ = link;
+    render();
+}
+
 void CableScreen::state_changed(lv_observer_t* observer, lv_subject_t*) {
     auto* self = static_cast<CableScreen*>(lv_observer_get_user_data(observer));
     if (self) {
@@ -292,29 +412,26 @@ void CableScreen::build_content(lv_obj_t* content) {
     // functions while the engine was running four (RNDIS, CDC ECM, keyboard,
     // mouse) and the web console, correctly, said so. Re-read on every visit:
     // a deploy from the web console changes it behind this page's back.
+    //
+    // While the page stays open, poll() keeps following it (kCablePollMs).
     std::vector<std::string> on;
-    if (view_model().deploy_state() == 0 && client.deployed_functions(on)) {
-        view_model().set_gadget_mask(mask_from_keys(on));
-    }
-
-    g_disks.clear();
-    g_disk_index = -1;
-    const service::Listing flash = client.list_ums_images(false);
-    const service::Listing cds = client.list_ums_images(true);
-    g_disks_listed = flash.ok && cds.ok;
-    for (const auto& n : flash.items) g_disks.push_back({n, false});
-    for (const auto& n : cds.items) g_disks.push_back({n, true});
-    service::UmsDisk now;
-    if (client.deployed_ums(now) && !now.file.empty()) {
-        // The engine stores the bare name; an older one may hold a full path.
-        const std::size_t slash = now.file.find_last_of('/');
-        const std::string base = slash == std::string::npos ? now.file : now.file.substr(slash + 1);
-        for (std::size_t i = 0; i < g_disks.size(); ++i) {
-            if (g_disks[i].file == base && g_disks[i].cdrom == now.cdrom) {
-                g_disk_index = static_cast<int>(i);
-            }
+    deployed_mask_ = -1;
+    if (client.deployed_functions(on)) {
+        deployed_mask_ = mask_from_keys(on);
+        if (view_model().deploy_state() == 0) {
+            view_model().set_gadget_mask(deployed_mask_);
         }
     }
+
+    g_disk_index = -1;
+    list_disks(client);
+    service::UmsDisk now;
+    g_deployed_disk.clear();
+    if (client.deployed_ums(now)) {
+        g_deployed_disk = disk_key(&now);
+        g_disk_index = index_of_disk(g_deployed_disk);
+    }
+    shown_link_ = static_cast<int>(service::read_usb_link());
 
     lv_subject_add_observer_obj(view_model().gadget_mask_subject(), state_changed, content, this);
     lv_subject_add_observer_obj(view_model().gadget_cursor_subject(), state_changed, content, this);
@@ -322,6 +439,8 @@ void CableScreen::build_content(lv_obj_t* content) {
     lv_subject_add_observer_obj(view_model().dark_mode_subject(), state_changed, content, this);
 
     render();
+    poll_timer_ = lv_timer_create(poll_timer_cb, kCablePollMs, this);
+    link_timer_ = lv_timer_create(link_timer_cb, service::kUsbLinkPollMs, this);
 }
 
 void CableScreen::render() {
@@ -491,6 +610,8 @@ void CableScreen::render() {
 
     // --- what the selection means, or what just happened -------------------
     const int32_t deploy_state = view_model().deploy_state();
+    const auto link = shown_link_ >= 0 ? static_cast<service::UsbLink>(shown_link_)
+                                       : service::UsbLink::Unknown;
 
     const char* message = nullptr;
     lv_color_t tone = p.text_disabled;
@@ -519,9 +640,19 @@ void CableScreen::render() {
             break;
         case 2: message = "Deploying..."; tone = p.text_secondary; break;
         case 3:
-            message = g_custody_note.empty() ? "Deployed. The host sees the new gadget."
-                                             : g_custody_note.c_str();
-            tone = p.success;
+            if (!g_custody_note.empty()) {
+                message = g_custody_note.c_str();
+                tone = p.success;
+            } else if (link == service::UsbLink::Connected) {
+                message = "Deployed. The computer sees the new gadget.";
+                tone = p.success;
+            } else {
+                // It said "the host sees the new gadget" with no computer
+                // plugged in at all.
+                preset_prompt = std::string("Deployed; ") + service::usb_link_action(link);
+                message = preset_prompt.c_str();
+                tone = p.warning;
+            }
             break;
         case 4:
             message = g_last_error.empty() ? "The deploy was refused." : g_last_error.c_str();
@@ -545,6 +676,18 @@ void CableScreen::render() {
                     message = preset_prompt.c_str();
                     tone = ums_ticked(mask) ? p.text_secondary : p.text_disabled;
                 }
+            } else if (deployed_mask_ >= 0 && mask == deployed_mask_) {
+                // What is on the cable now, and whether a computer is on the
+                // other end of it: the page's toggles ARE the cable here.
+                preset_prompt = std::string("On the cable, ") + service::usb_link_summary(link);
+                if (!g_usb_presets.empty()) {
+                    preset_prompt += "   L presets";
+                }
+                message = preset_prompt.c_str();
+                tone = link == service::UsbLink::Connected ? p.success : p.text_secondary;
+            } else if (deployed_mask_ >= 0) {
+                message = "Changed here, not deployed yet. Enter deploys it.";
+                tone = p.text_secondary;
             } else if (!g_usb_presets.empty()) {
                 char buf[64];
                 std::snprintf(buf, sizeof(buf), "%d stored USB preset%s.  L to load.",

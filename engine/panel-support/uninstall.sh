@@ -15,6 +15,12 @@
 #     first-run password that was never acknowledged) and the Auto-start mask.
 #   * the USB gadget the engine built in configfs (unbound first, then taken
 #     apart), and the engine's usbeth bridge.
+#   * auto-start, as the very first step, so the next boot opens the launcher
+#     even if the removal is interrupted.
+#
+# WHAT IT RESTORES
+#   * the launcher (APPLaunch), which an auto-start boot stopped: the panel's
+#     prerm starts it again, and this checks at the end.
 #
 # WHAT IT LEAVES
 #   * libraries apt installed for us (hostapd, dnsmasq-base, ...). They are
@@ -56,6 +62,17 @@ fi
 
 exec >>"$LOG" 2>&1
 echo "== $(date -Is) removing P4wnP1 =="
+
+# Auto-start off FIRST, before anything that can fail or take a while. An
+# owner who sees the screen stop moving mid-removal power-cycles the device;
+# with the gate still enabled it then booted straight back into P4wnP1 (a
+# panel that had not been removed yet), instead of to the launcher. Off here,
+# any boot from now on opens the launcher, whether the purge below finished,
+# failed or was cut short. Both packages' maintainer scripts do this too, but
+# only once dpkg reaches them.
+if systemctl --global disable p4wnp1_panel-gate.timer >/dev/null 2>&1; then
+    echo "auto-start switched off"
+fi
 
 # The gadget first: an engine that has crashed leaves one bound, and the host
 # would keep seeing a keyboard or a disk until the next reboot.
@@ -120,6 +137,24 @@ getent passwd | while IFS=: read -r user _ uid _ _ home _; do
     ' p4wnp1-uninstall "$home" </dev/null >/dev/null 2>&1 ||
         echo "could not clear the panel state of $user (left as it was)"
 done
+# The launcher, for each user who owns one and has none running. After an
+# auto-start boot the gate had stopped it, and the panel's prerm is what starts
+# it again; this covers a prerm that could not (a removal interrupted earlier,
+# or a panel package from before that fix). Same rule as the prerm: only a
+# user whose APPLaunch is enabled, so no account gets a second launcher, and
+# only one with a running user manager (/run/user/<uid>).
+for rt in /run/user/*; do
+    uid="${rt##*/}"
+    [ "$uid" -ge 1000 ] 2>/dev/null || continue
+    user="$(getent passwd "$uid" | cut -d: -f1)"
+    [ -n "$user" ] || continue
+    timeout -k 3 15 runuser -u "$user" -- env XDG_RUNTIME_DIR="$rt" /bin/sh -c '
+        systemctl --user is-enabled --quiet APPLaunch.service || exit 0
+        systemctl --user is-active --quiet APPLaunch.service && exit 0
+        systemctl --user --no-block start APPLaunch.service && echo started
+    ' </dev/null 2>/dev/null | grep -q started && echo "reopened the launcher for $user"
+done
+
 # Runtime state: the engine's, and the hotspot helper's (share-hotspot.sh
 # RUN_DIR). This named /run/p4wnp1-panel, which nothing uses, so the hotspot's
 # lease file and log survived until the next reboot.

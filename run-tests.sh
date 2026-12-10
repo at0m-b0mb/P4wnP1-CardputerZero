@@ -52,6 +52,9 @@ run "keyboard map" "$OUT/keymap"
 clang++ -std=c++17 -Wall -Wextra src/service/usb_link.cpp tests/test_usb_link.cpp -o "$OUT/usblink"
 run "usb link" "$OUT/usblink"
 
+clang++ -std=c++17 -Wall -Wextra tests/test_cable_follow.cpp -o "$OUT/cablefollow"
+run "cable page follows the cable" "$OUT/cablefollow"
+
 clang++ -std=c++17 -Wall -Wextra src/service/script_names.cpp tests/test_script_names.cpp -o "$OUT/scriptnames"
 run "job script names" "$OUT/scriptnames"
 

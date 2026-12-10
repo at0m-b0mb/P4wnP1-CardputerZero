@@ -46,6 +46,28 @@ def png_size(path):
         return struct.unpack(">II", f.read(32)[16:24])
 
 
+# Mean per-channel difference (0-255) between the two icons at 64x64 on
+# black. Measured: the bolt store icon against the launcher icon 0.2; the old
+# bar-chart icon 38.8; an unrelated photo 46.4.
+ICON_MATCH_LIMIT = 8.0
+
+
+def icon_difference(a, b):
+    try:
+        from PIL import Image, ImageChops, ImageStat
+    except ImportError:
+        return None
+
+    def flat(path):
+        im = Image.open(path).convert("RGBA")
+        bg = Image.new("RGBA", im.size, (0, 0, 0, 255))
+        bg.alpha_composite(im)
+        return bg.convert("RGB").resize((64, 64), Image.LANCZOS)
+
+    means = ImageStat.Stat(ImageChops.difference(flat(a), flat(b))).mean
+    return sum(means) / len(means)
+
+
 def main():
     manifest = json.loads((APP / "app-builder.json").read_text())
     store = manifest.get("store", {})
@@ -77,6 +99,14 @@ def main():
     else:
         w, h = png_size(p)
         check(w == h and 128 <= w <= 512, f"icon is {w}x{h}, needs a 128-512 square")
+        # The store icon is a separate file from the launcher icons, and on
+        # 2026-12-05 the art generator overwrote it with the November design:
+        # the store showed the old logo for every release after that. It must
+        # be the same mark as the launcher icon the device shows.
+        diff = icon_difference(p, APP / "assets/images/p4wnp1_panel_100.png")
+        check(diff is not None and diff < ICON_MATCH_LIMIT,
+              f"store icon matches the launcher icon (mean difference "
+              f"{'n/a: needs Pillow' if diff is None else f'{diff:.1f}'}, limit {ICON_MATCH_LIMIT})")
 
     check(bool(store.get("license")) and not store["license"].startswith("TODO"),
           f"licence {store.get('license')!r}")

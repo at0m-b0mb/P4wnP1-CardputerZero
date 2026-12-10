@@ -62,7 +62,44 @@ case "$(systemctl --user is-active "$APPLAUNCH_UNIT" 2>/dev/null)" in
         clear_framebuffer
         ;;
 esac
-"$PANEL" "$@"
+# The launcher comes back however the panel ends, including when the unit is
+# STOPPED. `systemctl --user stop p4wnp1_panel.service` -- the package's prerm
+# on removal, and so the panel's own Uninstall -- sends SIGTERM to every
+# process in the unit, this shell too. Run in the foreground, the shell died
+# on that signal before reaching restart_applaunch: after an auto-start boot
+# the panel's last frame stayed on the screen and the launcher never came
+# back, with the package already gone and nothing left to restart it. So the
+# panel runs as a child, a TERM is passed on to it, and the shell waits for it
+# to finish before handing the screen back.
+terminated=0
+child=
+# shellcheck disable=SC2329  # called by the trap below
+on_signal() {
+    terminated=1
+    [ -n "$child" ] && kill -TERM "$child" 2>/dev/null
+}
+trap on_signal TERM INT HUP
+# A background job's stdin is /dev/null in a non-interactive shell; keep the
+# one we were given.
+exec 3<&0
+"$PANEL" "$@" <&3 3<&- &
+child=$!
+exec 3<&-
+wait "$child"
 rc=$?
-restart_applaunch
+# A trapped signal ends `wait` early (rc > 128) with the panel still running
+# its clean exit: wait again for its real status. A finished panel no longer
+# answers kill -0 once reaped.
+while kill -0 "$child" 2>/dev/null; do
+    wait "$child"
+    rc=$?
+done
+if [ "$terminated" -eq 1 ]; then
+    # The unit is being stopped: queue the launcher and leave at once, so the
+    # stop (which the removal waits on) is not held up by the launcher's start.
+    clear_framebuffer
+    systemctl --user --no-block start "$APPLAUNCH_UNIT" 2>/dev/null || true
+else
+    restart_applaunch
+fi
 exit $rc

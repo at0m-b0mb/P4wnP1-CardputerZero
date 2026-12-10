@@ -483,7 +483,10 @@ def render_flow(path, dark):
 
 
 def render_icon(path, px=256):
-    """The store icon: 256px square, inside the 128-512 the store requires.
+    """RETIRED: the November store icon (bars). Kept for reference; main() no
+    longer calls it, because the store icon must be the launcher's bolt.
+
+    The store icon: 256px square, inside the 128-512 the store requires.
 
     The mark is the endpoint budget -- seven cells, three spent -- because it
     is the one thing only this app shows. Kept to bars rather than a glyph so
@@ -530,7 +533,10 @@ def main():
     render_screens(os.path.join(OUT, "screens-dark.png"), dark=True)
     render_flow(os.path.join(OUT, "flow.png"), dark=False)
     render_flow(os.path.join(OUT, "flow-dark.png"), dark=True)
-    render_icon(os.path.join(HERE, "app", "assets", "images", "store-icon.png"), 256)
+    # The store icon is NOT regenerated here. render_icon() draws the November
+    # bar-chart mark; running it on 2026-12-05 replaced the gold bolt (the
+    # launcher's mark) and the store showed the old logo from then on.
+    # check-store-manifest.py now fails if the two icons differ.
     print("\nThe social preview must be uploaded by hand:")
     print("  Settings -> General -> Social preview -> Upload an image")
 

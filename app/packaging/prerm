@@ -39,10 +39,29 @@ case "$1" in
                 # Waits for the stop (the panel should be gone before its
                 # files are), but never longer than 15 s: a user manager that
                 # never answers must not hang the removal.
+                #
+                # Then the launcher comes back. After an auto-start boot the
+                # gate STOPPED APPLaunch (an explicit stop, so its
+                # Restart=always does not undo it), and only the panel's
+                # wrapper started it again, on its way out. This prerm killed
+                # the wrapper along with the panel, so the screen kept the
+                # panel's last frame and the launcher never returned: the
+                # owner saw an app that would not close, with no way back but
+                # a power cycle. The wrapper now survives the stop, and this is
+                # the second guard: the launcher is started for a user who
+                # owns one (enabled, as APPLaunch's own package does for its
+                # user) and whose launcher is not running. A launcher already
+                # up -- the panel was opened from its menu -- is left alone,
+                # and an account with no launcher of its own never gets one.
+                # --no-block: the removal does not wait for the launcher.
                 timeout -k 3 15 runuser -u "$user" -- env XDG_RUNTIME_DIR="/run/user/$uid" \
                     sh -c 'systemctl --user stop p4wnp1_panel-gate.timer
                            systemctl --user stop p4wnp1_panel.service
-                           pkill -TERM -x p4wnp1_panel' \
+                           pkill -TERM -x p4wnp1_panel
+                           if systemctl --user is-enabled --quiet APPLaunch.service &&
+                              ! systemctl --user is-active --quiet APPLaunch.service; then
+                               systemctl --user --no-block start APPLaunch.service
+                           fi' \
                     </dev/null >/dev/null 2>&1 || true
             done
         fi

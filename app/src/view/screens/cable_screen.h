@@ -7,6 +7,7 @@
 #pragma once
 
 #include "base_screen.h"
+#include "cable_follow.h"
 
 #include <cstddef>
 #include <string>
@@ -102,17 +103,34 @@ void cycle_disk();
 // How many images the last listing found.
 int disk_count();
 
+// How often an open Cable page asks the service what is on the cable. A
+// deploy from the web console (or a loadout, or the CLI) used to reach this
+// page only when it was next entered: an owner who deployed from the console
+// with the device showing Cable saw the old toggles until they left and came
+// back. The USB link is read every service::kUsbLinkPollMs, as on Status.
+constexpr int kCablePollMs = 1500;
+
+
 class CableScreen : public BaseScreen {
 public:
     CableScreen(viewmodel::BaseViewModel& view_model, app::AssetManager& assets);
+    ~CableScreen() override;
 
 private:
     void build_content(lv_obj_t* content) override;
     void render();
+    void poll();
+    void refresh_link();
 
     static void state_changed(lv_observer_t* observer, lv_subject_t* subject);
+    static void poll_timer_cb(lv_timer_t* timer);
+    static void link_timer_cb(lv_timer_t* timer);
 
     lv_obj_t* content_{nullptr};
+    lv_timer_t* poll_timer_{nullptr};
+    lv_timer_t* link_timer_{nullptr};
+    int32_t deployed_mask_{-1};  // what the service last said is on the cable
+    int shown_link_{-1};         // service::UsbLink last drawn
 };
 
 } // namespace screen
