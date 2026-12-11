@@ -12,6 +12,7 @@
 #include "network_custody_runtime.h"
 #include "rpc_client.h"
 #include "token_source.h"
+#include "board.h"
 #include "theme.h"
 #include "ui_const.h"
 #include "usb_link.h"
@@ -453,78 +454,46 @@ void CableScreen::render() {
     }
     const bool over = used > kEndpointBudget;
 
-    auto* f_label = assets().load_standard_font(metric::kTextLabel, app::StandardFontWeight::Regular);
-    auto* f_value = assets().load_standard_font(metric::kTextValue, app::StandardFontWeight::Bold);
-    auto* f_note  = assets().load_standard_font(metric::kTextNote, app::StandardFontWeight::Regular);
-    const auto face = [](lv_font_t* f) -> const lv_font_t* {
-        return f ? f : &lv_font_montserrat_12;
-    };
+    const board::Type t = board::type(assets());
+    auto* f_note = t.note;
+    const auto face = [](const lv_font_t* f) -> const lv_font_t* { return f; };
 
-    // --- the meter ---------------------------------------------------------
-    // With the confirm band up there are 74px above it, and the normal layout
-    // needs 91: the band covered half of row two and all of row three, so the
-    // operator was asked "Deploy?" without seeing what. Pack the meter tighter
-    // instead, keeping every row in view.
-    const bool band_up = view_model().deploy_state() != 0;
-    const int caption_y = band_up ? 1 : 6;
-    const int meter_y   = band_up ? 18 : 24;
-    const int meter_h   = band_up ? 5 : 7;
-    const int rule_y    = band_up ? 26 : 38;
-    const int rows_y    = band_up ? 28 : 46;
-    static_assert(28 + 3 * kRowPitch <= kContentHeight - kBandHeight,
-                  "the packed grid must end above the band");
-    auto* caption = lv_label_create(content_);
-    lv_label_set_text(caption, "USB endpoints");
-    lv_obj_set_style_text_font(caption, face(f_label), 0);
-    lv_obj_set_style_text_color(caption, p.text_secondary, 0);
-    lv_obj_align(caption, LV_ALIGN_TOP_LEFT, metric::kGutter, caption_y);
+    // --- the endpoint rank -------------------------------------------------
+    // One board square per endpoint the gadget has; a spent one is struck in
+    // gold, so the shape carries the reading and colour is not doing the work
+    // alone. Over budget, the rank turns red and the count says by how much.
+    // One line, so the rows keep their place whether or not the band is up.
+    constexpr int kRankTop = 5;
+    constexpr int kRankSide = 12;
+    constexpr int kRankX = metric::kGutter + 82;
+    constexpr int rule_y = 23;
+    constexpr int rows_y = 27;
+    static_assert(rows_y + 3 * kRowPitch <= kContentHeight - kBandHeight,
+                  "the rows must end above the band");
+    board::caption(content_, "Endpoints", t, p, metric::kGutter, kRankTop + 1);
+    board::rank(content_, kRankX, kRankTop - 1, kEndpointBudget, kRankSide, p, -1,
+                used > kEndpointBudget ? kEndpointBudget : used, over);
 
     char tally[24];
     std::snprintf(tally, sizeof(tally), "%d of %d", used, kEndpointBudget);
     auto* count = lv_label_create(content_);
     lv_label_set_text(count, tally);
-    lv_obj_set_style_text_font(count, face(f_value), 0);
+    lv_obj_set_style_text_font(count, t.figure, 0);
     lv_obj_set_style_text_color(count, over ? p.error : p.text, 0);
-    lv_obj_align(count, LV_ALIGN_TOP_RIGHT, -metric::kGutter, caption_y);
+    lv_obj_align(count, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 0);
 
-    // One segment per endpoint. A spent endpoint is filled and a free one is
-    // an outline, so the shape carries the reading and colour is not doing the
-    // work alone.
-    constexpr int kSegGap = 3;
     const int track = kScreenWidth - (metric::kGutter * 2);
-    const int seg_w = (track - (kSegGap * (kEndpointBudget - 1))) / kEndpointBudget;
-    for (int i = 0; i < kEndpointBudget; ++i) {
-        auto* seg = lv_obj_create(content_);
-        lv_obj_remove_style_all(seg);
-        lv_obj_set_size(seg, seg_w, meter_h);
-        lv_obj_set_style_radius(seg, 2, 0);
-        lv_obj_align(seg, LV_ALIGN_TOP_LEFT, metric::kGutter + i * (seg_w + kSegGap), meter_y);
-        if (i < used) {
-            lv_obj_set_style_bg_color(seg, over ? p.error : p.shine, 0);
-            lv_obj_set_style_bg_opa(seg, LV_OPA_COVER, 0);
-        }
-        else {
-            lv_obj_set_style_border_color(seg, p.border, 0);
-            lv_obj_set_style_border_width(seg, metric::kHairline, 0);
-            lv_obj_set_style_bg_opa(seg, LV_OPA_TRANSP, 0);
-        }
-    }
+    board::rule(content_, metric::kGutter, rule_y, track, p.border);
 
-    auto* rule = lv_obj_create(content_);
-    lv_obj_remove_style_all(rule);
-    lv_obj_set_size(rule, track, metric::kHairline);
-    lv_obj_set_style_bg_color(rule, p.border, 0);
-    lv_obj_set_style_bg_opa(rule, LV_OPA_COVER, 0);
-    lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, rule_y);
-
-    // --- the functions, two columns with toggle switches --------------------
-    constexpr int kToggleW  = 18;
-    constexpr int kToggleH  = 9;
-    constexpr int kKnobSz   = 5;
-    constexpr int kPipSz    = 4;
-    const int label_h   = lv_font_get_line_height(face(f_label));
-    const int toggle_vy = (label_h - kToggleH) / 2;
-    const int pip_vy    = (label_h - kPipSz) / 2;
+    // --- the functions, two columns of pieces --------------------------------
+    // A function that is on is a piece on its square (solid gold); off, the
+    // square is empty (a ring). Its endpoint cost is shown as that many small
+    // squares, gold when it is spending them.
+    constexpr int kPiece = 8;
+    constexpr int kCostSq = 4;
+    const int label_h = lv_font_get_line_height(t.text);
+    const int piece_vy = (label_h - kPiece) / 2;
+    const int cost_vy = (label_h - kCostSq) / 2;
 
     for (int i = 0; i < kGadgetRows; ++i) {
         const auto& fn = kFunctions[static_cast<std::size_t>(i)];
@@ -535,65 +504,34 @@ void CableScreen::render() {
         const int x = metric::kGutter + col * kColumnWidth;
         const int y = rows_y + row * kRowPitch;
 
-        // The band and the cost pips share one right edge, so the pips sit
-        // INSIDE the band with a margin. They were placed 12 px from the
-        // column edge against a band that ended 9 px from it: the last pip
-        // straddled the band's edge, which on the device read as the
-        // highlight not covering the row.
+        // The band and the cost squares share one right edge, so the squares
+        // sit INSIDE the band with a margin (on the device a pip straddling
+        // the band's edge read as the highlight not covering the row).
         constexpr int kBandRight = 4;              // column edge -> band edge
-        constexpr int kPipInset  = kBandRight + 6; // column edge -> last pip's right
+        constexpr int kCostInset = kBandRight + 6; // column edge -> last square's right
         if (here) {
-            make_selection_band(content_, x - 3, y, kColumnWidth + 3 - kBandRight,
-                                face(f_value), p.brass);
+            make_selection_band(content_, x - 4, y, kColumnWidth + 4 - kBandRight,
+                                t.text, p.brass);
         }
 
-        // Toggle switch: a capsule track with a sliding knob.
-        auto* sw_track = lv_obj_create(content_);
-        lv_obj_remove_style_all(sw_track);
-        lv_obj_set_size(sw_track, kToggleW, kToggleH);
-        lv_obj_set_style_radius(sw_track, kToggleH / 2, 0);
-        lv_obj_align(sw_track, LV_ALIGN_TOP_LEFT, x, y + toggle_vy);
-        if (on) {
-            lv_obj_set_style_bg_color(sw_track, p.brass, 0);
-            lv_obj_set_style_bg_opa(sw_track, LV_OPA_COVER, 0);
-        } else {
-            lv_obj_set_style_border_color(sw_track, p.text_disabled, 0);
-            lv_obj_set_style_border_width(sw_track, 1, 0);
-            lv_obj_set_style_bg_opa(sw_track, LV_OPA_TRANSP, 0);
-        }
-
-        auto* sw_knob = lv_obj_create(content_);
-        lv_obj_remove_style_all(sw_knob);
-        lv_obj_set_size(sw_knob, kKnobSz, kKnobSz);
-        lv_obj_set_style_radius(sw_knob, LV_RADIUS_CIRCLE, 0);
-        lv_obj_set_style_bg_opa(sw_knob, LV_OPA_COVER, 0);
-        const int ky = y + toggle_vy + (kToggleH - kKnobSz) / 2;
-        if (on) {
-            lv_obj_set_style_bg_color(sw_knob, p.background, 0);
-            lv_obj_align(sw_knob, LV_ALIGN_TOP_LEFT,
-                         x + kToggleW - kKnobSz - 2, ky);
-        } else {
-            lv_obj_set_style_bg_color(sw_knob, p.text_disabled, 0);
-            lv_obj_align(sw_knob, LV_ALIGN_TOP_LEFT, x + 2, ky);
-        }
+        board::piece(content_, x + 2, y + piece_vy, kPiece,
+                     on ? board::Piece::On : board::Piece::Off, p);
 
         auto* name = lv_label_create(content_);
         lv_label_set_text(name, fn.label);
-        lv_obj_set_style_text_font(name, on ? face(f_value) : face(f_label), 0);
+        lv_obj_set_style_text_font(name, on ? t.strong : t.text, 0);
         lv_obj_set_style_text_color(name, on ? p.text : p.text_secondary, 0);
-        lv_obj_align(name, LV_ALIGN_TOP_LEFT, x + kToggleW + 4, y);
+        lv_obj_align(name, LV_ALIGN_TOP_LEFT, x + kPiece + 8, y);
 
-        // Endpoint cost as pip dots, right-aligned in the column.
-        for (int pip = 0; pip < fn.cost; ++pip) {
+        for (int sq = 0; sq < fn.cost; ++sq) {
             auto* dot = lv_obj_create(content_);
             lv_obj_remove_style_all(dot);
-            lv_obj_set_size(dot, kPipSz, kPipSz);
-            lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-            lv_obj_set_style_bg_color(dot, on ? p.brass : p.border, 0);
+            lv_obj_set_size(dot, kCostSq, kCostSq);
+            lv_obj_set_style_bg_color(dot, on ? p.shine : p.border, 0);
             lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
             lv_obj_align(dot, LV_ALIGN_TOP_LEFT,
-                         x + kColumnWidth - kPipInset - kPipSz - (fn.cost - 1 - pip) * 7,
-                         y + pip_vy);
+                         x + kColumnWidth - kCostInset - kCostSq - (fn.cost - 1 - sq) * 6,
+                         y + cost_vy);
         }
     }
 
@@ -710,17 +648,7 @@ void CableScreen::render() {
     // Anything else is a moment that wants the operator's attention, so it is
     // an opaque band rather than text floating over the rows it would
     // otherwise collide with.
-    auto* band = lv_obj_create(content_);
-    lv_obj_remove_style_all(band);
-    lv_obj_set_size(band, kScreenWidth, kBandHeight);
-    lv_obj_set_style_bg_color(band, p.surface, 0);
-    lv_obj_set_style_bg_opa(band, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(band, p.border, 0);
-    lv_obj_set_style_border_width(band, metric::kHairline, 0);
-    lv_obj_set_style_border_side(band, LV_BORDER_SIDE_TOP, 0);
-    lv_obj_set_style_pad_all(band, 0, 0);
-    lv_obj_clear_flag(band, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(band, LV_ALIGN_BOTTOM_MID, 0, 0);
+    auto* band = board::band(content_, p, deploy_state == 1);
 
     auto* text = lv_label_create(band);
     lv_label_set_text(text, message);
@@ -736,17 +664,13 @@ void CableScreen::render() {
     lv_obj_align(text, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 0));
 
     if (deploy_state == 1) {
-        auto* keys = lv_label_create(band);
+        const char* keys = "Y deploy  N cancel";
         if (g_cable_action == CableAction::Preset && g_usb_presets.size() > 1) {
-            lv_label_set_text(keys, "Y load    N cancel    \xE2\x86\x90\xE2\x86\x92 cycle");
+            keys = "Y load  N cancel  \xE2\x86\x90\xE2\x86\x92 cycle";
         } else if (g_cable_action == CableAction::Preset) {
-            lv_label_set_text(keys, "Y load    N cancel");
-        } else {
-            lv_label_set_text(keys, "Y deploy    N cancel");
+            keys = "Y load  N cancel";
         }
-        lv_obj_set_style_text_font(keys, face(f_note), 0);
-        lv_obj_set_style_text_color(keys, p.text_secondary, 0);
-        lv_obj_align(keys, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 1));
+        board::key_hints(band, keys, t, p, metric::kGutter, band_line_y(face(f_note), 1));
     }
 }
 

@@ -13,6 +13,7 @@
 #include "rpc_client.h"
 #include "token_source.h"
 #include "usb_link.h"
+#include "board.h"
 #include "theme.h"
 #include "ui_const.h"
 
@@ -209,11 +210,8 @@ void PayloadsScreen::render() {
     const int count = static_cast<int>(g_payloads.size());
     char head[48];
     std::snprintf(head, sizeof(head), "Payload %d of %d", cursor + 1, count);
-    auto* caption = lv_label_create(content_);
-    lv_label_set_text(caption, head);
-    lv_obj_set_style_text_font(caption, face(f_label), 0);
-    lv_obj_set_style_text_color(caption, p.text_secondary, 0);
-    lv_obj_align(caption, LV_ALIGN_TOP_LEFT, metric::kGutter, 1);
+    auto* caption = view::board::caption(content_, head, view::board::type(assets()), p, metric::kGutter, 4);
+    (void)caption;
 
     // Top right: whether anything can receive a payload, then what is
     // already running. A missing computer outranks a running count, because
@@ -262,8 +260,10 @@ void PayloadsScreen::render() {
         }
 
         auto* name = lv_label_create(content_);
+        lv_obj_set_style_translate_y(name, 1, 0);
         lv_label_set_text(name, service::display_name(g_payloads[static_cast<std::size_t>(index)], index).c_str());
-        lv_obj_set_style_text_font(name, here ? face(f_value) : face(f_label), 0);
+        // File names are quoted exactly, so they are set in the mono.
+        lv_obj_set_style_text_font(name, view::board::type(assets()).mono, 0);
         lv_obj_set_style_text_color(name, here ? p.text : p.text_secondary, 0);
         lv_obj_set_width(name, kScreenWidth - (metric::kGutter * 2) - 10);
         lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
@@ -311,17 +311,7 @@ void PayloadsScreen::render() {
                  break;
     }
 
-    auto* band = lv_obj_create(content_);
-    lv_obj_remove_style_all(band);
-    lv_obj_set_size(band, kScreenWidth, kBandHeight);
-    lv_obj_set_style_bg_color(band, p.surface, 0);
-    lv_obj_set_style_bg_opa(band, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(band, p.border, 0);
-    lv_obj_set_style_border_width(band, metric::kHairline, 0);
-    lv_obj_set_style_border_side(band, LV_BORDER_SIDE_TOP, 0);
-    lv_obj_set_style_pad_all(band, 0, 0);
-    lv_obj_clear_flag(band, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(band, LV_ALIGN_BOTTOM_MID, 0, 0);
+    auto* band = view::board::band(content_, p, false);
 
     auto* text = lv_label_create(band);
     lv_label_set_text(text, message);
@@ -348,11 +338,7 @@ void PayloadsScreen::render() {
     }
 
     if (state == 1) {
-        auto* keys = lv_label_create(band);
-        lv_label_set_text(keys, "Y run    N cancel");
-        lv_obj_set_style_text_font(keys, face(f_note), 0);
-        lv_obj_set_style_text_color(keys, p.text_secondary, 0);
-        lv_obj_align(keys, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 1));
+        view::board::key_hints(band, "Y run    N cancel", view::board::type(assets()), p, metric::kGutter, band_line_y(face(f_note), 1));
     }
 }
 

@@ -82,6 +82,22 @@ constexpr Tone kSuccess {0x2E6F4E, 0x6FBF8F};
 constexpr Tone kWarning {0x8C5D16, 0xE0B457};
 constexpr Tone kError   {0x9B2C2C, 0xE08585};
 
+// --- the board ----------------------------------------------------------
+// The two squares of a chessboard rank, used by the rank in the title bar and
+// the endpoint rank on Cable (docs/UI.md). Light is a cream and a walnut tan;
+// dark is two warm graphites, so the board stays a board on true black and
+// nothing in it reads as blue. Neither carries text.
+constexpr Tone kSquareLight {0xE9E1CF, 0x4D4840};
+constexpr Tone kSquareDark  {0xC7B48E, 0x34302A};
+
+// The keycaps: the CardputerZero's own keys are dark with a light legend, so
+// the caps on screen are too, in both themes. On true black a dark cap cannot
+// stand out by its fill, so there it carries a light edge; on paper the edge
+// is the cap's own colour.
+constexpr Tone kKeycap      {0x2A2620, 0x3A3631};
+constexpr Tone kKeyEdge     {0x2A2620, 0x8F887E};
+constexpr Tone kKeyLegend   {0xF6F1E6, 0xF6F1E6};
+
 constexpr uint32_t pick(const Tone& tone, bool dark) { return dark ? tone.dark : tone.light; }
 
 } // namespace color
@@ -94,14 +110,18 @@ constexpr int kGutter     = 10;
 constexpr int kRowHeight  = 16;
 constexpr int kHairline   = 1;
 
-// Type scale. The house style's display serif does not survive 12px on a
-// 320x170 panel -- the same reason a Didone's hairlines break up on black --
-// so identity is carried by weight and the brass accent instead, and the mix
-// that does survive is sans for prose, mono for measured values.
-constexpr int kTextLabel  = 12;
-constexpr int kTextValue  = 12;
-constexpr int kTextNote   = 11;
-constexpr int kTextTitle  = 14;
+// Type scale (docs/UI.md, "Type"). The serif is a display face only: page
+// titles and headline figures at 15 px and up, where Source Serif 4's
+// semibold strokes survive true black. Everything read is Inter at 12 or 11;
+// the small-caps captions are Inter SemiBold at 10 with tracking; values
+// quoted exactly (addresses, names the owner typed) are JetBrains Mono.
+constexpr int kTextLabel   = 12;
+constexpr int kTextValue   = 12;
+constexpr int kTextNote    = 11;
+constexpr int kTextTitle   = 14;
+constexpr int kTextCaps    = 10;
+constexpr int kTextMono    = 11;
+constexpr int kTextHeading = 17;  // serif: the page title, the Status headline
 
 } // namespace metric
 

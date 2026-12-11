@@ -12,6 +12,7 @@
 #include "qr.h"
 #include "reach.h"
 #include "rpc_client.h"
+#include "board.h"
 #include "theme.h"
 #include "token_source.h"
 #include "ui_const.h"
@@ -50,7 +51,7 @@ struct PageLine {
 // map matches what the Tab key walks.
 constexpr PageLine kPages[] = {
     {"Status",    "the dashboard"},
-    {"USB Cable", "build the USB gadget"},
+    {"Cable", "build the USB gadget"},
     {"Payloads",  "run a script"},
     {"Loadouts",  "saved bundles"},
     {"Jobs",      "what is running now"},
@@ -222,7 +223,7 @@ void Onboarding::build() {
     lv_obj_remove_style_all(panel_);
     lv_obj_set_size(panel_, 300, 154);
     lv_obj_center(panel_);
-    lv_obj_set_style_radius(panel_, 6, 0);
+    lv_obj_set_style_radius(panel_, 4, 0);
     lv_obj_set_style_bg_opa(panel_, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(panel_, 1, 0);
     lv_obj_set_style_shadow_width(panel_, 14, 0);
@@ -232,7 +233,7 @@ void Onboarding::build() {
     lv_obj_add_flag(panel_, LV_OBJ_FLAG_CLICKABLE);
 
     title_ = lv_label_create(panel_);
-    auto* title_font = assets_.load_standard_font(15);
+    auto* title_font = assets_.load_display_font(metric::kTextHeading);
     lv_obj_set_style_text_font(title_, title_font ? title_font : &lv_font_montserrat_14, 0);
     lv_obj_align(title_, LV_ALIGN_TOP_LEFT, 12, 9);
 
@@ -251,13 +252,21 @@ void Onboarding::build() {
     lv_obj_set_style_pad_all(body_, 0, 0);
     lv_obj_clear_flag(body_, LV_OBJ_FLAG_SCROLLABLE);
 
-    footer_ = lv_label_create(panel_);
-    lv_label_set_long_mode(footer_, LV_LABEL_LONG_CLIP);
-    auto* footer_font = assets_.load_standard_font(10);
-    lv_obj_set_style_text_font(footer_, footer_font ? footer_font : &lv_font_montserrat_10, 0);
-    lv_obj_set_style_text_align(footer_, LV_TEXT_ALIGN_LEFT, 0);
-    lv_obj_set_size(footer_, LV_SIZE_CONTENT, 12);
-    lv_obj_align(footer_, LV_ALIGN_BOTTOM_LEFT, 12, -7);
+    // The footer is the keys of this step, drawn as keycaps (docs/UI.md);
+    // set_footer() fills it.
+    footer_ = lv_obj_create(panel_);
+    lv_obj_remove_style_all(footer_);
+    lv_obj_clear_flag(footer_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(footer_, 276, 16);
+    lv_obj_align(footer_, LV_ALIGN_BOTTOM_LEFT, 12, -6);
+
+    // Progress through the steps: a rank, one square a step (docs/UI.md).
+    rank_box_ = lv_obj_create(panel_);
+    lv_obj_remove_style_all(rank_box_);
+    lv_obj_clear_flag(rank_box_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(rank_box_, 80, 12);
+    lv_obj_align(rank_box_, LV_ALIGN_TOP_RIGHT, -12, 11);
+    lv_obj_add_flag(rank_box_, LV_OBJ_FLAG_HIDDEN);
 
     lv_subject_add_observer_obj(view_model_.dark_mode_subject(), theme_observer_cb, core_obj_, this);
     apply_theme();
@@ -424,9 +433,7 @@ void Onboarding::render_step() {
     auto* f_value = assets_.load_standard_font(12, app::StandardFontWeight::Bold);
     auto* f_small_bold = assets_.load_standard_font(11, app::StandardFontWeight::Bold);
 
-    char badge_text[16];
-    std::snprintf(badge_text, sizeof(badge_text), "%d / %d", step_ + 1, kStepCount);
-    lv_label_set_text(badge_, badge_text);
+    set_progress(step_ + 1 - 1, kStepCount);
 
     const auto wrapped = [&](const char* text, const lv_font_t* font, lv_color_t colour, int y) {
         auto* l = lv_label_create(body_);
@@ -451,9 +458,10 @@ void Onboarding::render_step() {
     if (hotspot_card_) {
         // The badge says which kind of on: sharing internet, or local only.
         lv_label_set_text(title_, "Hotspot is on");
+        show_word_badge();
         lv_label_set_text(badge_, service::read_sharing_hotspot().sharing ? "ON" : "LOCAL");
         render_hotspot(face(f_small), face(f_value));
-        lv_label_set_text(footer_, "Enter or Esc  Close");
+        set_footer("Enter close");
         apply_theme();
         return;
     }
@@ -468,7 +476,7 @@ void Onboarding::render_step() {
                                  face(f_small_bold), p.brass, stacked_y(lead));
             wrapped("Tab: next page. Arrows: move. H: help.",
                     face(f_small), p.text_secondary, stacked_y(next));
-            lv_label_set_text(footer_, "Enter  Next >        Esc  Skip tour");
+            set_footer("Enter next  Esc skip the tour");
             break;
         }
         case kStepSwitch: {
@@ -515,7 +523,7 @@ void Onboarding::render_step() {
             caption("not yet", face(f_small), p.text_secondary);
             led(kLedRed);
             caption("USB is ready", face(f_small_bold), p.success);
-            lv_label_set_text(footer_, "< Back     Enter  Next >     Esc  Skip");
+            set_footer("\xE2\x86\x90 back  Enter next  Esc skip");
             break;
         }
         case kStepPages: {
@@ -553,20 +561,20 @@ void Onboarding::render_step() {
                 lv_obj_align(purpose, LV_ALIGN_TOP_LEFT, x + 12, y + 11);
                 ++index;
             }
-            lv_label_set_text(footer_, "< Back     Enter  Next >     Esc  Skip");
+            set_footer("\xE2\x86\x90 back  Enter next  Esc skip");
             break;
         }
         case kStepSignIn: {
             lv_label_set_text(title_, "Sign in to the web console");
             render_signin(face(f_small), face(f_value));
-            lv_label_set_text(footer_, "< Back     Enter  Next >     Esc  Skip");
+            set_footer("\xE2\x86\x90 back  Enter next  Esc skip");
             break;
         }
         case kStepHotspot: {
             const service::SharingHotspot hs = service::read_sharing_hotspot();
             lv_label_set_text(title_, hs.active ? "Or use the hotspot (on)" : "Or use the hotspot");
             render_hotspot(face(f_small), face(f_value));
-            lv_label_set_text(footer_, "< Back     Enter  Next >     Esc  Skip");
+            set_footer("\xE2\x86\x90 back  Enter next  Esc skip");
             break;
         }
         default: {
@@ -607,7 +615,7 @@ void Onboarding::render_step() {
             // Bold and in the accent colour: the one line on this page about
             // what the device will do on its own from now on.
             wrapped(kAutoStart, face(f_small_bold), p.brass, stacked_y(lead));
-            lv_label_set_text(footer_, "< Back        Enter  Finish");
+            set_footer("\xE2\x86\x90 back  Enter finish");
             break;
         }
     }
@@ -766,7 +774,8 @@ void Onboarding::apply_theme() {
     lv_obj_set_style_bg_color(badge_, colors.brass, 0);
     lv_obj_set_style_bg_opa(badge_, LV_OPA_20, 0);
     lv_obj_set_style_text_color(badge_, colors.brass, 0);
-    lv_obj_set_style_text_color(footer_, colors.text_disabled, 0);
+    set_footer(footer_spec_);
+    if (!lv_obj_has_flag(rank_box_, LV_OBJ_FLAG_HIDDEN)) set_progress(progress_, progress_count_);
 }
 
 void Onboarding::theme_observer_cb(lv_observer_t* observer, lv_subject_t*) {
@@ -786,6 +795,53 @@ void set_hotspot_card_handler(std::function<void()> handler) {
 void request_hotspot_card() {
     if (auto& h = hotspot_card_handler()) {
         h();
+    }
+}
+
+} // namespace view::widgets
+
+namespace view::widgets {
+
+void Onboarding::set_footer(const std::string& spec) {
+    footer_spec_ = spec;
+    if (!footer_ || !lv_obj_is_valid(footer_)) {
+        return;
+    }
+    lv_obj_clean(footer_);
+    const auto p = view::palette(view_model_.is_dark_mode());
+    const view::board::Type t = view::board::type(assets_);
+    // Keys when the spec starts with one; otherwise a sentence.
+    bool keys = false;
+    for (const char* k : {"Enter ", "Esc ", "Del ", "Tab ", "Space ", "\xE2\x86\x90 "}) {
+        keys = keys || spec.rfind(k, 0) == 0;
+    }
+    if (!keys) {
+        view::board::text(footer_, spec.c_str(), t.note, p.text_disabled, 0, 1);
+        return;
+    }
+    view::board::key_hints(footer_, spec.c_str(), t, p, 0, 0);
+}
+
+void Onboarding::set_progress(int index, int count) {
+    progress_ = index;
+    progress_count_ = count;
+    if (!rank_box_ || !lv_obj_is_valid(rank_box_)) {
+        return;
+    }
+    lv_obj_add_flag(badge_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(rank_box_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clean(rank_box_);
+    constexpr int kSide = 8;
+    lv_obj_set_size(rank_box_, count * kSide + 2, kSide + 2);
+    view::board::rank(rank_box_, 1, 1, count, kSide, view::palette(view_model_.is_dark_mode()), index);
+}
+
+void Onboarding::show_word_badge() {
+    if (rank_box_ && lv_obj_is_valid(rank_box_)) {
+        lv_obj_add_flag(rank_box_, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (badge_ && lv_obj_is_valid(badge_)) {
+        lv_obj_remove_flag(badge_, LV_OBJ_FLAG_HIDDEN);
     }
 }
 

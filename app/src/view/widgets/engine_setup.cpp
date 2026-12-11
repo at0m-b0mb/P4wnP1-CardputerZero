@@ -9,6 +9,8 @@
 #include "asset_manager.h"
 #include "base_viewmodel.h"
 #include "linux_input.h"
+#include "board.h"
+#include "ui_const.h"
 #include "theme.h"
 
 #include <algorithm>
@@ -174,7 +176,7 @@ void EngineSetup::build() {
     lv_obj_remove_style_all(panel_);
     lv_obj_set_size(panel_, 300, 154);
     lv_obj_center(panel_);
-    lv_obj_set_style_radius(panel_, 6, 0);
+    lv_obj_set_style_radius(panel_, 4, 0);
     lv_obj_set_style_bg_opa(panel_, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(panel_, 1, 0);
     lv_obj_set_style_shadow_width(panel_, 14, 0);
@@ -182,7 +184,7 @@ void EngineSetup::build() {
     lv_obj_clear_flag(panel_, LV_OBJ_FLAG_SCROLLABLE);
 
     title_ = lv_label_create(panel_);
-    lv_obj_set_style_text_font(title_, or_default(assets_.load_standard_font(15)), 0);
+    lv_obj_set_style_text_font(title_, or_default(assets_.load_display_font(view::metric::kTextHeading)), 0);
     lv_obj_set_width(title_, 220);
     lv_label_set_long_mode(title_, LV_LABEL_LONG_DOT);
     lv_obj_align(title_, LV_ALIGN_TOP_LEFT, 12, 9);
@@ -200,11 +202,21 @@ void EngineSetup::build() {
     lv_obj_align(body_, LV_ALIGN_TOP_LEFT, 12, 32);
     lv_obj_clear_flag(body_, LV_OBJ_FLAG_SCROLLABLE);
 
-    footer_ = lv_label_create(panel_);
-    lv_label_set_long_mode(footer_, LV_LABEL_LONG_CLIP);
-    lv_obj_set_style_text_font(footer_, or_default(assets_.load_standard_font(10)), 0);
-    lv_obj_set_size(footer_, 276, 12);
-    lv_obj_align(footer_, LV_ALIGN_BOTTOM_LEFT, 12, -7);
+    // The footer is the keys of this step, drawn as keycaps (docs/UI.md);
+    // set_footer() fills it.
+    footer_ = lv_obj_create(panel_);
+    lv_obj_remove_style_all(footer_);
+    lv_obj_clear_flag(footer_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(footer_, 276, 16);
+    lv_obj_align(footer_, LV_ALIGN_BOTTOM_LEFT, 12, -6);
+
+    // Progress through the steps: a rank, one square a step (docs/UI.md).
+    rank_box_ = lv_obj_create(panel_);
+    lv_obj_remove_style_all(rank_box_);
+    lv_obj_clear_flag(rank_box_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(rank_box_, 80, 12);
+    lv_obj_align(rank_box_, LV_ALIGN_TOP_RIGHT, -12, 11);
+    lv_obj_add_flag(rank_box_, LV_OBJ_FLAG_HIDDEN);
 
     lv_subject_add_observer_obj(view_model_.dark_mode_subject(), theme_observer_cb, core_obj_, this);
     apply_theme();
@@ -520,9 +532,7 @@ void EngineSetup::render_overview() {
 
     const bool update = need_ == eng::Need::Update;
     lv_label_set_text(title_, update ? "Update the engine" : "Set up P4wnP1");
-    char badge[16];
-    std::snprintf(badge, sizeof(badge), "1 / %d", step_count());
-    lv_label_set_text(badge_, badge);
+    set_progress(0, step_count());
 
     // The legend is the summary: each mark with its count.
     int x = 0;
@@ -570,9 +580,9 @@ void EngineSetup::render_overview() {
                    r.name, cx + 9, cy, kColW - 11);
     }
 
-    lv_label_set_text(footer_, download_count_ > 0
-                                   ? "Enter  Install (needs Wi-Fi)        Esc  Not now"
-                                   : "Enter  Install        Esc  Not now");
+    set_footer(download_count_ > 0
+                                   ? "Enter install (needs Wi-Fi)  Esc not now"
+                                   : "Enter install  Esc not now");
 }
 
 void EngineSetup::render_password() {
@@ -582,9 +592,7 @@ void EngineSetup::render_password() {
     const lv_font_t* f_value = or_default(assets_.load_standard_font(12, app::StandardFontWeight::Bold));
 
     lv_label_set_text(title_, "Your password");
-    char badge[16];
-    std::snprintf(badge, sizeof(badge), "2 / %d", step_count());
-    lv_label_set_text(badge_, badge);
+    set_progress(1, step_count());
 
     const std::string user = eng::current_user();
     auto* lead = make_label(body_, f_body, p.text_secondary, "The password for", 0, 0);
@@ -634,8 +642,8 @@ void EngineSetup::render_password() {
         make_label(body_, f_small, p.text_secondary,
                    "Sent once to sudo to install. Never saved.", 0, kFieldY + kFieldH + 8, kBodyW);
     }
-    lv_label_set_text(footer_, password_.empty() ? "Type your password        Esc  Back"
-                                                 : "Enter  Install        Del  Erase        Esc  Back");
+    set_footer(password_.empty() ? "Esc back"
+                                                 : "Enter install  Del erase  Esc back");
 }
 
 void EngineSetup::render_working() {
@@ -647,9 +655,7 @@ void EngineSetup::render_working() {
     const lv_font_t* f_tiny_bold = or_default(assets_.load_standard_font(10, app::StandardFontWeight::Bold));
 
     lv_label_set_text(title_, need_ == eng::Need::Update ? "Updating the engine" : "Installing");
-    char badge[16];
-    std::snprintf(badge, sizeof(badge), "%d / %d", step_count(), step_count());
-    lv_label_set_text(badge_, badge);
+    set_progress(step_count() - 1, step_count());
 
     status_label_ = make_label(body_, f_value, p.text, status_, 0, 0, kBodyW - 44);
     percent_label_ = make_label(body_, f_small_bold, p.brass, "0%", 0, 1);
@@ -699,7 +705,7 @@ void EngineSetup::render_working() {
     std::snprintf(here, sizeof(here), "%d package%s already on the device.", here_count_,
                   here_count_ == 1 ? "" : "s");
     make_label(body_, f_small, p.text_secondary, here, 0, kTop + kMaxRows * kRowH + 6, kBodyW);
-    lv_label_set_text(footer_, "Keep the device on until it finishes.");
+    set_footer("Keep the device on until it finishes.");
     refresh_working();
 }
 
@@ -737,6 +743,7 @@ void EngineSetup::render_result() {
     const lv_font_t* f_head = or_default(assets_.load_standard_font(13, app::StandardFontWeight::Bold));
     const lv_font_t* f_body = or_default(assets_.load_standard_font(12, app::StandardFontWeight::Regular));
     const lv_font_t* f_small = or_default(assets_.load_standard_font(11, app::StandardFontWeight::Regular));
+    show_word_badge();
     lv_label_set_text(badge_, page_ == Page::Failed ? "STOPPED" : "DONE");
     constexpr int kTextX = 54;
     constexpr int kTextW = kBodyW - kTextX;
@@ -751,7 +758,7 @@ void EngineSetup::render_result() {
                      need_ == eng::Need::Update ? "Everything you set up is kept."
                                                 : "Next, a short tour of the device.",
                      kTextX, below(ver, 10), kTextW);
-        lv_label_set_text(footer_, "Enter  Continue");
+        set_footer("Enter continue");
         return;
     }
     if (page_ == Page::Reboot) {
@@ -761,7 +768,7 @@ void EngineSetup::render_result() {
         make_wrapped(body_, f_body, p.text,
                      "Restart the Cardputer once to switch on its USB port. It starts by itself after that.",
                      kTextX, below(head, 6), kTextW);
-        lv_label_set_text(footer_, "Enter  Close");
+        set_footer("Enter close");
         return;
     }
     lv_label_set_text(title_, "Setup did not finish");
@@ -771,7 +778,7 @@ void EngineSetup::render_result() {
     auto* advice = make_wrapped(body_, f_body, p.text, why.advice, kTextX, below(head, 4), kTextW);
     make_label(body_, f_small, p.text_disabled, "Log: /var/log/p4wnp1_panel-engine-install.log",
                0, std::max(below(advice, 6), 52), kBodyW);
-    lv_label_set_text(footer_, "Enter  Try again        Esc  Not now");
+    set_footer("Enter try again  Esc not now");
 }
 
 void EngineSetup::apply_theme() {
@@ -788,7 +795,8 @@ void EngineSetup::apply_theme() {
     lv_obj_set_style_bg_color(badge_, badge_colour, 0);
     lv_obj_set_style_bg_opa(badge_, LV_OPA_20, 0);
     lv_obj_set_style_text_color(badge_, badge_colour, 0);
-    lv_obj_set_style_text_color(footer_, c.text_disabled, 0);
+    set_footer(footer_spec_);
+    if (!lv_obj_has_flag(rank_box_, LV_OBJ_FLAG_HIDDEN)) set_progress(progress_, progress_count_);
 }
 
 void EngineSetup::theme_observer_cb(lv_observer_t* observer, lv_subject_t*) {
@@ -797,6 +805,53 @@ void EngineSetup::theme_observer_cb(lv_observer_t* observer, lv_subject_t*) {
         self->render();
     } else if (self) {
         self->apply_theme();
+    }
+}
+
+} // namespace view::widgets
+
+namespace view::widgets {
+
+void EngineSetup::set_footer(const std::string& spec) {
+    footer_spec_ = spec;
+    if (!footer_ || !lv_obj_is_valid(footer_)) {
+        return;
+    }
+    lv_obj_clean(footer_);
+    const auto p = view::palette(view_model_.is_dark_mode());
+    const view::board::Type t = view::board::type(assets_);
+    // Keys when the spec starts with one; otherwise a sentence.
+    bool keys = false;
+    for (const char* k : {"Enter ", "Esc ", "Del ", "Tab ", "Space ", "\xE2\x86\x90 "}) {
+        keys = keys || spec.rfind(k, 0) == 0;
+    }
+    if (!keys) {
+        view::board::text(footer_, spec.c_str(), t.note, p.text_disabled, 0, 1);
+        return;
+    }
+    view::board::key_hints(footer_, spec.c_str(), t, p, 0, 0);
+}
+
+void EngineSetup::set_progress(int index, int count) {
+    progress_ = index;
+    progress_count_ = count;
+    if (!rank_box_ || !lv_obj_is_valid(rank_box_)) {
+        return;
+    }
+    lv_obj_add_flag(badge_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_remove_flag(rank_box_, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clean(rank_box_);
+    constexpr int kSide = 8;
+    lv_obj_set_size(rank_box_, count * kSide + 2, kSide + 2);
+    view::board::rank(rank_box_, 1, 1, count, kSide, view::palette(view_model_.is_dark_mode()), index);
+}
+
+void EngineSetup::show_word_badge() {
+    if (rank_box_ && lv_obj_is_valid(rank_box_)) {
+        lv_obj_add_flag(rank_box_, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (badge_ && lv_obj_is_valid(badge_)) {
+        lv_obj_remove_flag(badge_, LV_OBJ_FLAG_HIDDEN);
     }
 }
 

@@ -13,6 +13,7 @@
 #include "redact.h"
 #include "rpc_client.h"
 #include "token_source.h"
+#include "board.h"
 #include "theme.h"
 #include "ui_const.h"
 
@@ -309,13 +310,14 @@ void JobsScreen::render() {
     else {
         std::snprintf(head, sizeof(head), "%d running", static_cast<int>(g_rows.size()));
     }
-    auto* caption = lv_label_create(content_);
-    lv_label_set_text(caption, head);
-    lv_obj_set_style_text_font(caption, face(f_label), 0);
-    lv_obj_set_style_text_color(caption,
-                                g_rows.empty() ? p.text_secondary
-                                               : (live ? p.brass : p.text_disabled), 0);
-    lv_obj_align(caption, LV_ALIGN_TOP_LEFT, metric::kGutter, 1);
+    const board::Type t = board::type(assets());
+    {
+        auto* caption = board::caption(content_, head, t, p, metric::kGutter, 4);
+        if (g_rows.empty() || !live) {
+            lv_obj_set_style_text_color(caption, g_rows.empty() ? p.text_secondary
+                                                                : p.text_disabled, 0);
+        }
+    }
 
     {
         // The age matters more here than anywhere: this is the screen you
@@ -336,7 +338,7 @@ void JobsScreen::render() {
         lv_obj_set_style_text_color(
             s, live ? p.success
                     : (fresh.state == service::Liveness::Lost ? p.error : p.warning), 0);
-        lv_obj_align(s, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 4);
+        lv_obj_align(s, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 2);
     }
 
     auto* rule = lv_obj_create(content_);
@@ -458,17 +460,7 @@ void JobsScreen::render() {
                 break;
         }
 
-        auto* band = lv_obj_create(content_);
-        lv_obj_remove_style_all(band);
-        lv_obj_set_size(band, kScreenWidth, kBandHeight);
-        lv_obj_set_style_bg_color(band, p.surface, 0);
-        lv_obj_set_style_bg_opa(band, LV_OPA_COVER, 0);
-        lv_obj_set_style_border_color(band, p.border, 0);
-        lv_obj_set_style_border_width(band, metric::kHairline, 0);
-        lv_obj_set_style_border_side(band, LV_BORDER_SIDE_TOP, 0);
-        lv_obj_set_style_pad_all(band, 0, 0);
-        lv_obj_clear_flag(band, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_align(band, LV_ALIGN_BOTTOM_MID, 0, 0);
+        auto* band = view::board::band(content_, p, false);
 
         auto* text = lv_label_create(band);
         lv_label_set_text(text, message);
@@ -480,13 +472,9 @@ void JobsScreen::render() {
         lv_obj_align(text, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 0));
 
         if (state == 1) {
-            auto* keys = lv_label_create(band);
-            lv_label_set_text(keys, g_jobs_action == JobsAction::DeleteTAS
+            view::board::key_hints(band, g_jobs_action == JobsAction::DeleteTAS
                                         ? "Y delete    N cancel"
-                                        : "Y apply    N cancel");
-            lv_obj_set_style_text_font(keys, face(f_note), 0);
-            lv_obj_set_style_text_color(keys, p.text_secondary, 0);
-            lv_obj_align(keys, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 1));
+                                        : "Y apply    N cancel", view::board::type(assets()), p, metric::kGutter, band_line_y(face(f_note), 1));
         }
         return;
     }
@@ -511,7 +499,11 @@ void JobsScreen::render() {
         lv_label_set_text(id_label, id_text);
         lv_obj_set_style_text_font(id_label, face(f_value), 0);
         lv_obj_set_style_text_color(id_label, id_colour, 0);
-        lv_obj_align(id_label, LV_ALIGN_TOP_LEFT, metric::kGutter, y);
+        lv_obj_align(id_label, LV_ALIGN_TOP_LEFT, metric::kGutter + 12, y);
+        // A running job is a piece in play: solid green while the reading is
+        // live, an empty square when it is only last-known.
+        board::piece(content_, metric::kGutter, y + (lv_font_get_line_height(t.text) - 7) / 2, 7,
+                     live ? board::Piece::Live : board::Piece::Off, p);
 
         // No invented name. Where the source gave nothing usable the row
         // stays the id alone and says so, rather than showing a filename the
@@ -522,9 +514,9 @@ void JobsScreen::render() {
         lv_obj_set_style_text_font(name, face(f_label), 0);
         lv_obj_set_style_text_color(name, job.label.empty() ? p.text_disabled
                                                             : p.text_secondary, 0);
-        lv_obj_set_width(name, kScreenWidth - (metric::kGutter * 2) - 56);
+        lv_obj_set_width(name, kScreenWidth - (metric::kGutter * 2) - 68);
         lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
-        lv_obj_align(name, LV_ALIGN_TOP_LEFT, metric::kGutter + 52, y);
+        lv_obj_align(name, LV_ALIGN_TOP_LEFT, metric::kGutter + 64, y);
     }
 
     if (count > visible) {
@@ -554,17 +546,8 @@ void JobsScreen::render() {
             break;
     }
 
-    auto* band = lv_obj_create(content_);
-    lv_obj_remove_style_all(band);
-    lv_obj_set_size(band, kScreenWidth, kJobBand);
-    lv_obj_set_style_bg_color(band, p.surface, 0);
-    lv_obj_set_style_bg_opa(band, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(band, p.border, 0);
-    lv_obj_set_style_border_width(band, metric::kHairline, 0);
-    lv_obj_set_style_border_side(band, LV_BORDER_SIDE_TOP, 0);
-    lv_obj_set_style_pad_all(band, 0, 0);
-    lv_obj_clear_flag(band, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(band, LV_ALIGN_BOTTOM_MID, 0, 0);
+    auto* band = board::band(content_, p, false);
+    lv_obj_set_height(band, kJobBand);
 
     auto* text = lv_label_create(band);
     lv_label_set_text(text, message);

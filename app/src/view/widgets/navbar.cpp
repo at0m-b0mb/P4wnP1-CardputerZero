@@ -9,6 +9,7 @@
 #include "cable_screen.h"
 
 #include "asset_manager.h"
+#include "board.h"
 #include "bindings.h"
 #include "linux_input.h"
 #include "theme.h"
@@ -194,32 +195,31 @@ void NavBar::create_shortcut_hints() {
 
     // MEASURED, not assumed. Space-between leaves NO gap once the hints are
     // wider than the bar, and they then print as one run ("ESC BackSpace
-    // ToggleEnter Deploy..."). Size 13 fitted with the device's font and not
-    // with the desktop fallback, so the size is chosen by measuring this set
-    // with the font actually loaded: the largest that leaves every hint at
-    // least kMinGap apart.
+    // ToggleEnter Deploy..."). The caps are a fixed size; the words take the
+    // largest size that leaves every hint at least kMinGap apart, measured
+    // with the font actually loaded.
     constexpr int kBarWidth = 320 - 2 * 10; // screen minus the bar's padding
     constexpr int kMinGap = 8;
-    constexpr int kItemGap = 3;             // key -> action, pad_column below
+    constexpr int kItemGap = 4;             // cap -> word, pad_column below
+    constexpr int kCapPad = 2 * 4 + 2;      // the cap's padding and edge
     const auto width_of = [](const char* text, const lv_font_t* font) {
         lv_point_t size;
         lv_text_get_size(&size, text, font, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
         return static_cast<int>(size.x);
     };
-    const lv_font_t* key_font = nullptr;
+    const view::board::Type type = view::board::type(assets_);
+    const lv_font_t* key_font = type.key;
     const lv_font_t* text_font = nullptr;
-    for (int px = 13; px >= 10; --px) {
-        key_font = assets_.load_standard_font(px);
+    const int cap_min = lv_font_get_line_height(key_font) + 3;
+    for (int px = 12; px >= 10; --px) {
         text_font = assets_.load_standard_font(px, app::StandardFontWeight::Regular);
-        if (!key_font) {
-            key_font = &lv_font_montserrat_12;
-        }
         if (!text_font) {
             text_font = &lv_font_montserrat_12;
         }
         int needed = 0;
         for (size_t i = 0; i < set.count; ++i) {
-            needed += width_of(set.specs[i].key, key_font) + kItemGap +
+            const int cap = width_of(set.specs[i].key, key_font) + kCapPad;
+            needed += (cap < cap_min ? cap_min : cap) + kItemGap +
                       width_of(set.specs[i].action, text_font);
         }
         needed += kMinGap * static_cast<int>(set.count > 0 ? set.count - 1 : 0);
@@ -235,12 +235,12 @@ void NavBar::create_shortcut_hints() {
         lv_obj_set_size(item, LV_SIZE_CONTENT, LV_PCT(100));
         lv_obj_set_flex_flow(item, LV_FLEX_FLOW_ROW);
         lv_obj_set_flex_align(item, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-        lv_obj_set_style_pad_column(item, 3, 0);
+        lv_obj_set_style_pad_column(item, kItemGap, 0);
         lv_obj_clear_flag(item, LV_OBJ_FLAG_SCROLLABLE);
 
         auto* key = lv_label_create(item);
         lv_label_set_text(key, shortcut.key);
-        lv_obj_set_style_text_font(key, key_font, 0);
+        view::board::style_keycap(key, type, view::palette(view_model_.is_dark_mode()));
         shortcut_key_labels_[index] = key;
 
         auto* label = lv_label_create(item);
@@ -296,11 +296,14 @@ void NavBar::update_icon_buttons() {
     }};
 
     platform::set_nav_shortcut_mode(shows_shortcuts);
+    const view::board::Type type = view::board::type(assets_);
     for (auto* key_label : shortcut_key_labels_) {
         if (key_label) {
-            lv_obj_set_style_text_color(key_label, colors.brass, 0);
+            view::board::style_keycap(key_label, type, colors);
         }
     }
+    // Only the top edge: the bar is the foot of the page, not a box.
+    lv_obj_set_style_border_side(core_obj_, LV_BORDER_SIDE_TOP, 0);
     if (shortcut_bar_) {
         if (shows_shortcuts) {
             lv_obj_remove_flag(shortcut_bar_, LV_OBJ_FLAG_HIDDEN);
@@ -364,7 +367,7 @@ void NavBar::update_nav_focus() {
             lv_obj_set_style_border_color(root, colors.brass, 0);
             lv_obj_set_style_border_width(root, 2, 0);
             lv_obj_set_style_border_opa(root, LV_OPA_COVER, 0);
-            lv_obj_set_style_radius(root, 6, 0);
+            lv_obj_set_style_radius(root, 4, 0);
         }
         else {
             lv_obj_set_style_border_width(root, 0, 0);

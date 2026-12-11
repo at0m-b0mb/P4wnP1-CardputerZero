@@ -6,6 +6,9 @@
 
 #include "help_popup.h"
 
+#include "board.h"
+#include "ui_const.h"
+
 #include "asset_manager.h"
 #include "base_viewmodel.h"
 #include "base_model.h"
@@ -167,7 +170,7 @@ void HelpPopup::build() {
     lv_obj_remove_style_all(panel_);
     lv_obj_set_size(panel_, 292, 146);
     lv_obj_center(panel_);
-    lv_obj_set_style_radius(panel_, 6, 0);
+    lv_obj_set_style_radius(panel_, 4, 0);
     lv_obj_set_style_bg_opa(panel_, LV_OPA_COVER, 0);
     lv_obj_set_style_border_width(panel_, 1, 0);
     lv_obj_set_style_shadow_width(panel_, 14, 0);
@@ -178,9 +181,9 @@ void HelpPopup::build() {
 
     title_ = lv_label_create(panel_);
     lv_label_set_text(title_, "Keyboard help");
-    auto* title_font = assets_.load_standard_font(15);
+    auto* title_font = assets_.load_display_font(metric::kTextHeading);
     lv_obj_set_style_text_font(title_, title_font ? title_font : &lv_font_montserrat_14, 0);
-    lv_obj_align(title_, LV_ALIGN_TOP_LEFT, 12, 9);
+    lv_obj_align(title_, LV_ALIGN_TOP_LEFT, 12, 6);
 
     page_badge_ = lv_label_create(panel_);
     auto* badge_font = assets_.load_standard_font(11);
@@ -208,8 +211,9 @@ void HelpPopup::build() {
         lv_obj_set_size(widgets.row, LV_PCT(100), kRowH);
         lv_obj_clear_flag(widgets.row, LV_OBJ_FLAG_SCROLLABLE);
 
+        // The key is drawn as a keycap, sized to its legend.
         widgets.key = lv_label_create(widgets.row);
-        lv_obj_set_width(widgets.key, 82);
+        lv_obj_set_width(widgets.key, LV_SIZE_CONTENT);
         lv_obj_set_style_text_font(widgets.key, key_font ? key_font : &lv_font_montserrat_12, 0);
         lv_obj_set_style_text_align(widgets.key, LV_TEXT_ALIGN_LEFT, 0);
         lv_obj_align(widgets.key, LV_ALIGN_LEFT_MID, 0, 0);
@@ -297,8 +301,9 @@ void HelpPopup::apply_theme() {
     lv_obj_set_style_bg_opa(page_badge_, LV_OPA_20, 0);
     lv_obj_set_style_text_color(page_badge_, colors.brass, 0);
     lv_obj_set_style_text_color(footer_, colors.text_disabled, 0);
+    const view::board::Type type = view::board::type(assets_);
     for (auto& row : rows_) {
-        lv_obj_set_style_text_color(row.key, colors.brass, 0);
+        view::board::style_keycap(row.key, type, colors);
         lv_obj_set_style_text_color(row.action, colors.text, 0);
     }
 }

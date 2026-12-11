@@ -27,3 +27,14 @@ of this software and associated documentation files (the "Software"), to use,
 copy, modify, merge, publish, distribute, sublicense, and/or sell copies...
 
 (Full MIT license text must be preserved)
+
+------------------------------------------------------------
+3. Text faces (SIL Open Font License 1.1)
+------------------------------------------------------------
+
+  Source Serif 4 Semibold    OFL-SourceSerif4.txt    (c) Adobe
+  Inter Regular / SemiBold   OFL-Inter.txt           (c) The Inter Project Authors
+  JetBrains Mono Regular     OFL-JetBrainsMono.txt   (c) The JetBrains Mono Project Authors
+
+Bundled unmodified; the full licence text of each is beside it. Under the OFL
+they may be redistributed with software, but not sold on their own.

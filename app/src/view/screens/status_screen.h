@@ -40,6 +40,9 @@ private:
     // The Target row's value, so a link change rewrites one label instead of
     // rebuilding the page. Null whenever the row is not on screen.
     lv_obj_t* target_value_{nullptr};
+    // The reading's clock (docs/UI.md): advanced by the link timer, so it
+    // moves in real time between polls.
+    lv_obj_t* clock_{nullptr};
     int shown_link_{-1};
     lv_timer_t* poll_timer_{nullptr};
     lv_timer_t* link_timer_{nullptr};

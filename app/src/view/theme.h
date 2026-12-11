@@ -62,10 +62,12 @@ inline lv_obj_t* make_selection_band(lv_obj_t* parent, int x, int y, int width,
     lv_obj_remove_style_all(hl);
     lv_obj_set_size(hl, width, lv_font_get_line_height(font) + 1);
     lv_obj_set_style_radius(hl, 0, 0);
+    // The cursor is the square the owner's piece stands on (docs/UI.md): a
+    // light wash of the accent with a 3 px edge in it, square-cornered.
     lv_obj_set_style_bg_color(hl, accent, 0);
-    lv_obj_set_style_bg_opa(hl, LV_OPA_30, 0);
+    lv_obj_set_style_bg_opa(hl, LV_OPA_20, 0);
     lv_obj_set_style_border_color(hl, accent, 0);
-    lv_obj_set_style_border_width(hl, 2, 0);
+    lv_obj_set_style_border_width(hl, 3, 0);
     lv_obj_set_style_border_side(hl, LV_BORDER_SIDE_LEFT, 0);
     lv_obj_align(hl, LV_ALIGN_TOP_LEFT, x, y - 1);
     lv_obj_move_background(hl);
@@ -177,6 +179,12 @@ struct ThemePalette {
     lv_color_t success;
     lv_color_t warning;
     lv_color_t error;
+    // The board's two squares and the keycaps (docs/UI.md).
+    lv_color_t square_light;
+    lv_color_t square_dark;
+    lv_color_t keycap;
+    lv_color_t key_edge;
+    lv_color_t key_legend;
 };
 
 ThemePalette palette(bool dark_mode);

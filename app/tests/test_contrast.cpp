@@ -94,6 +94,21 @@ int main() {
         // Shine never sits behind words; it only has to be visible as a mark.
         {"shine as a mark on paper/black", kShine,        kBody,   3.0},
         {"shine as a mark on card",        kShine,        kCard,   3.0},
+
+        // The board (docs/UI.md). The current page's square is shine on the
+        // title bar; the dark squares must show as squares on it, and the
+        // light ones only have to sit apart from the dark ones.
+        {"shine square on bar",            kShine,        kBar,    3.0},
+        {"dark square on bar",             kSquareDark,   kBar,    1.4},
+        {"light square beside dark",       kSquareLight,  kSquareDark, 1.25},
+        {"shine square beside dark square", kShine,       kSquareDark, 1.4},
+
+        // Keycaps carry their legend as text, and the cap itself has to read
+        // as an object on the bar, the card and the paper.
+        {"key legend on keycap",           kKeyLegend,    kKeycap, 4.5},
+        {"keycap edge on bar",             kKeyEdge,      kBar,    3.0},
+        {"keycap edge on card",            kKeyEdge,      kCard,   3.0},
+        {"keycap edge on paper/black",     kKeyEdge,      kBody,   3.0},
     };
 
     std::printf("Contrast, WCAG 2.1 relative luminance\n");

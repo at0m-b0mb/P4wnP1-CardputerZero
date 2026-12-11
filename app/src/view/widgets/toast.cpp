@@ -37,7 +37,7 @@ void Toast::build() {
     lv_obj_remove_style_all(core_obj_);
     lv_obj_set_size(core_obj_, config_.min_width, config_.min_height);
     lv_obj_align(core_obj_, LV_ALIGN_BOTTOM_MID, 0, -config_.bottom_offset);
-    lv_obj_set_style_radius(core_obj_, 6, 0);   // the cards' corner
+    lv_obj_set_style_radius(core_obj_, 4, 0);   // the cards' corner
     lv_obj_set_style_border_width(core_obj_, 0, 0);
     lv_obj_set_style_bg_opa(core_obj_, LV_OPA_90, 0);
     lv_obj_set_style_shadow_width(core_obj_, 8, 0);

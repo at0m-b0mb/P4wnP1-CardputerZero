@@ -14,6 +14,7 @@
 #include "reach.h"
 #include "redact.h"
 #include "rpc_client.h"
+#include "board.h"
 #include "theme.h"
 #include "token_source.h"
 #include "ui_const.h"
@@ -448,30 +449,42 @@ void NetworkScreen::render() {
                                     : on && !g_hotspot.sharing ? "Hotspot on, local only"
                                     : on            ? "Hotspot is on"
                                                     : "Hotspot is off");
-            lv_obj_set_style_text_font(head, face(f_value), 0);
+            // The card's headline in the display serif.
+            const lv_font_t* hf = view::board::type(assets()).figure;
+            lv_obj_set_style_text_font(head, hf, 0);
             lv_obj_set_style_text_color(head, on ? p.success : p.warning, 0);
-            lv_obj_align(head, LV_ALIGN_TOP_LEFT, x_text, y);
-            y += lv_font_get_line_height(face(f_value)) + 4;
+            lv_obj_align(head, LV_ALIGN_TOP_LEFT, x_text, y - 2);
+            y += lv_font_get_line_height(hf) + 2;
         }
         // One line per fact, the key in a fixed column and the value beside
         // it: a key line over a value line needed 24 px a row and, at the
         // device font's line height, ran each value into the next key.
-        const int key_w = 62;
+        const int key_w = 76;
         const auto row = [&](const char* k, const std::string& v, lv_color_t tone) {
-            auto* key = lv_label_create(content_);
-            lv_label_set_text(key, k);
-            lv_obj_set_style_text_font(key, face(f_note), 0);
-            lv_obj_set_style_text_color(key, p.text_secondary, 0);
-            lv_obj_align(key, LV_ALIGN_TOP_LEFT, x_text, y + 1);
+            // The key a caption, the value in the mono: a password is read
+            // character by character, and the mono keeps l, 1 and I apart.
+            view::board::caption(content_, k, view::board::type(assets()), p, x_text, y + 3);
 
+            // A value too wide for its column (a long password) takes the
+            // whole line under its caption instead: a password is never cut.
+            const lv_font_t* mono = view::board::type(assets()).mono;
+            lv_point_t need{};
+            lv_text_get_size(&need, v.c_str(), mono, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+            int vx = x_text + key_w;
+            int vw = text_w - key_w;
+            if (need.x > vw) {
+                y += lv_font_get_line_height(mono);
+                vx = x_text;
+                vw = text_w;
+            }
             auto* val = lv_label_create(content_);
-            lv_obj_set_style_text_font(val, face(f_value), 0);
+            lv_obj_set_style_text_font(val, mono, 0);
             lv_obj_set_style_text_color(val, tone, 0);
-            lv_obj_set_width(val, text_w - key_w);
+            lv_obj_set_width(val, vw);
             lv_obj_set_height(val, lv_font_get_line_height(face(f_value)));
             lv_label_set_long_mode(val, LV_LABEL_LONG_DOT);
             lv_label_set_text(val, v.c_str());
-            lv_obj_align(val, LV_ALIGN_TOP_LEFT, x_text + key_w, y);
+            lv_obj_align(val, LV_ALIGN_TOP_LEFT, vx, y + 1);
             y += lv_font_get_line_height(face(f_value)) + 2;
         };
         if (have_identity) {
@@ -514,7 +527,7 @@ void NetworkScreen::render() {
             note_text = "No internet: local only.  System > Share internet.";
         }
         else if (on) {
-            note_text = "Scan to join.  Anyone who sees this screen sees the password.";
+            note_text = "Scan to join.  The password is on show.";
         }
         else if (g_hotspot.known && !g_hotspot.sharing) {
             note_text = "Off: System > Hotspot.  No internet: local only.";
@@ -552,11 +565,8 @@ void NetworkScreen::render() {
     // ----- Ethernet view: stored interface configurations ------------------
     if (g_network_view == NetworkView::Ethernet) {
         {
-            auto* heading = lv_label_create(content_);
-            lv_label_set_text(heading, "Ethernet interfaces");
-            lv_obj_set_style_text_font(heading, face(f_label), 0);
-            lv_obj_set_style_text_color(heading, p.text_secondary, 0);
-            lv_obj_align(heading, LV_ALIGN_TOP_LEFT, metric::kGutter, 1);
+            view::board::caption(content_, "Ethernet interfaces", view::board::type(assets()), p,
+                                 metric::kGutter, 4);
 
             if (g_ethernet_ok && !g_ethernet_configs.empty()) {
                 char s[40];
@@ -637,27 +647,35 @@ void NetworkScreen::render() {
         {
             auto* mode = lv_label_create(content_);
             lv_label_set_text(mode, "Hotspot is on");
-            lv_obj_set_style_text_font(mode, face(f_value), 0);
+            const lv_font_t* hf = view::board::type(assets()).figure;
+            lv_obj_set_style_text_font(mode, hf, 0);
             lv_obj_set_style_text_color(mode, p.success, 0);
-            lv_obj_align(mode, LV_ALIGN_TOP_LEFT, x_text, y);
-            y += lv_font_get_line_height(face(f_value)) + 4;
+            lv_obj_align(mode, LV_ALIGN_TOP_LEFT, x_text, y - 2);
+            y += lv_font_get_line_height(hf) + 2;
         }
-        const int key_w = 62;
+        const int key_w = 76;
         const auto creds_row = [&](const char* k, const std::string& v, lv_color_t tone) {
-            auto* key = lv_label_create(content_);
-            lv_label_set_text(key, k);
-            lv_obj_set_style_text_font(key, face(f_note), 0);
-            lv_obj_set_style_text_color(key, p.text_secondary, 0);
-            lv_obj_align(key, LV_ALIGN_TOP_LEFT, x_text, y + 1);
-
+            // As on the join card: a caption, the value in the mono, and a
+            // value too wide for its column on its own full line.
+            view::board::caption(content_, k, view::board::type(assets()), p, x_text, y + 3);
+            const lv_font_t* mono = view::board::type(assets()).mono;
+            lv_point_t need{};
+            lv_text_get_size(&need, v.c_str(), mono, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE);
+            int vx = x_text + key_w;
+            int vw = text_w - key_w;
+            if (need.x > vw) {
+                y += lv_font_get_line_height(mono);
+                vx = x_text;
+                vw = text_w;
+            }
             auto* val = lv_label_create(content_);
-            lv_label_set_text(val, v.c_str());
-            lv_obj_set_style_text_font(val, face(f_value), 0);
+            lv_obj_set_style_text_font(val, mono, 0);
             lv_obj_set_style_text_color(val, tone, 0);
-            lv_obj_set_width(val, text_w - key_w);
-            lv_obj_set_height(val, lv_font_get_line_height(face(f_value)));
+            lv_obj_set_width(val, vw);
+            lv_obj_set_height(val, lv_font_get_line_height(mono));
             lv_label_set_long_mode(val, LV_LABEL_LONG_DOT);
-            lv_obj_align(val, LV_ALIGN_TOP_LEFT, x_text + key_w, y);
+            lv_label_set_text(val, v.c_str());
+            lv_obj_align(val, LV_ALIGN_TOP_LEFT, vx, y + 1);
             y += lv_font_get_line_height(face(f_value)) + 2;
         };
         creds_row("Wi-Fi", view::displayable(service::display_ssid(g_info.ap_ssid), face(f_value)), p.text);
@@ -668,7 +686,7 @@ void NetworkScreen::render() {
         // Warning: anyone looking at the screen sees the password. Small
         // print, dim, because the operator who turned the AP on chose this.
         auto* note = lv_label_create(content_);
-        lv_label_set_text(note, "Scan to join. Anyone who sees this screen sees the password.");
+        lv_label_set_text(note, "Scan to join. The password is on show.");
         lv_obj_set_style_text_font(note, face(f_note), 0);
         lv_obj_set_style_text_color(note, p.text_secondary, 0);
         lv_obj_set_width(note, text_w);
@@ -701,7 +719,7 @@ void NetworkScreen::render() {
             std::snprintf(head, sizeof(head), "Wi-Fi state unknown");
         }
         else if (m.rfind("AP", 0) == 0) {
-            std::snprintf(head, sizeof(head), "Wi-Fi: the engine's hotspot is up");
+            std::snprintf(head, sizeof(head), "Wi-Fi: hotspot is up");
             head_tone = p.success;
         }
         else {
@@ -710,8 +728,9 @@ void NetworkScreen::render() {
 
         // AP status pip next to the heading
         {
-            constexpr int kPipSz = 4;
-            const int pip_vy = (lv_font_get_line_height(face(f_label)) - kPipSz) / 2;
+            // A piece in the state's colour (docs/UI.md, "the pieces").
+            constexpr int kPipSz = 7;
+            const int pip_vy = (lv_font_get_line_height(face(f_value)) - kPipSz) / 2;
             auto* pip = lv_obj_create(content_);
             lv_obj_remove_style_all(pip);
             lv_obj_set_size(pip, kPipSz, kPipSz);
@@ -723,11 +742,11 @@ void NetworkScreen::render() {
 
         auto* mode = lv_label_create(content_);
         lv_label_set_text(mode, head);
-        lv_obj_set_style_text_font(mode, face(f_label), 0);
+        lv_obj_set_style_text_font(mode, face(f_value), 0);
         lv_obj_set_style_text_color(mode, head_tone, 0);
-        lv_obj_set_width(mode, 190);
+        lv_obj_set_width(mode, 220);
         lv_label_set_long_mode(mode, LV_LABEL_LONG_DOT);
-        lv_obj_align(mode, LV_ALIGN_TOP_LEFT, metric::kGutter + 8, 1);
+        lv_obj_align(mode, LV_ALIGN_TOP_LEFT, metric::kGutter + 12, 1);
 
         if (g_listed_ok && !g_templates.empty()) {
             char s[40];
@@ -858,17 +877,7 @@ draw_band:
             tone = p.error;
             break;
     }
-    auto* band = lv_obj_create(content_);
-    lv_obj_remove_style_all(band);
-    lv_obj_set_size(band, kScreenWidth, kBandHeight);
-    lv_obj_set_style_bg_color(band, p.surface, 0);
-    lv_obj_set_style_bg_opa(band, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(band, p.border, 0);
-    lv_obj_set_style_border_width(band, metric::kHairline, 0);
-    lv_obj_set_style_border_side(band, LV_BORDER_SIDE_TOP, 0);
-    lv_obj_set_style_pad_all(band, 0, 0);
-    lv_obj_clear_flag(band, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(band, LV_ALIGN_BOTTOM_MID, 0, 0);
+    auto* band = view::board::band(content_, p, false);
 
     auto* text = lv_label_create(band);
     lv_label_set_text(text, message);
@@ -880,11 +889,7 @@ draw_band:
     lv_obj_align(text, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 0));
 
     if (state == 1) {
-        auto* k = lv_label_create(band);
-        lv_label_set_text(k, keys);
-        lv_obj_set_style_text_font(k, face(f_note), 0);
-        lv_obj_set_style_text_color(k, p.text_secondary, 0);
-        lv_obj_align(k, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 1));
+        view::board::key_hints(band, keys, view::board::type(assets()), p, metric::kGutter, band_line_y(face(f_note), 1));
     }
 }
 

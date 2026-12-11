@@ -13,6 +13,7 @@
 #include "redact.h"
 #include "rpc_client.h"
 #include "token_source.h"
+#include "board.h"
 #include "theme.h"
 #include "ui_const.h"
 
@@ -220,11 +221,8 @@ void LoadoutsScreen::render() {
     // --- header: how many, and which one boots -----------------------------
     char head[48];
     std::snprintf(head, sizeof(head), "%d loadout%s", static_cast<int>(g_loadouts.size()), g_loadouts.size() == 1 ? "" : "s");
-    auto* caption = lv_label_create(content_);
-    lv_label_set_text(caption, head);
-    lv_obj_set_style_text_font(caption, face(f_label), 0);
-    lv_obj_set_style_text_color(caption, p.text_secondary, 0);
-    lv_obj_align(caption, LV_ALIGN_TOP_LEFT, metric::kGutter, 1);
+    auto* caption = view::board::caption(content_, head, view::board::type(assets()), p, metric::kGutter, 4);
+    (void)caption;
 
     {
         // An unknown startup loadout is said as unknown. "none" would be a
@@ -345,17 +343,7 @@ void LoadoutsScreen::render() {
             tone = p.error;
             break;
     }
-    auto* band = lv_obj_create(content_);
-    lv_obj_remove_style_all(band);
-    lv_obj_set_size(band, kScreenWidth, kBandHeight);
-    lv_obj_set_style_bg_color(band, p.surface, 0);
-    lv_obj_set_style_bg_opa(band, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(band, p.border, 0);
-    lv_obj_set_style_border_width(band, metric::kHairline, 0);
-    lv_obj_set_style_border_side(band, LV_BORDER_SIDE_TOP, 0);
-    lv_obj_set_style_pad_all(band, 0, 0);
-    lv_obj_clear_flag(band, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(band, LV_ALIGN_BOTTOM_MID, 0, 0);
+    auto* band = view::board::band(content_, p, false);
 
     auto* text = lv_label_create(band);
     lv_label_set_text(text, message);
@@ -371,11 +359,7 @@ void LoadoutsScreen::render() {
     lv_obj_align(text, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 0));
 
     if (state == 1) {
-        auto* k = lv_label_create(band);
-        lv_label_set_text(k, keys);
-        lv_obj_set_style_text_font(k, face(f_note), 0);
-        lv_obj_set_style_text_color(k, p.text_secondary, 0);
-        lv_obj_align(k, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 1));
+        view::board::key_hints(band, keys, view::board::type(assets()), p, metric::kGutter, band_line_y(face(f_note), 1));
     }
 }
 

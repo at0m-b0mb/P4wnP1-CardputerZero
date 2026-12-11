@@ -12,6 +12,7 @@
 #include <ctime>
 
 #include "asset_manager.h"
+#include "board.h"
 #include "bindings.h"
 #include "device_status.h"
 #include "theme.h"
@@ -79,6 +80,10 @@ TitleBar::TitleBar(lv_obj_t* parent, viewmodel::BaseViewModel& view_model, app::
     : BaseWidgets(parent), view_model_(view_model), assets_(assets) {}
 
 TitleBar::~TitleBar() {
+    if (theme_observer_) {
+        lv_observer_remove(theme_observer_);
+        theme_observer_ = nullptr;
+    }
     if (refresh_timer_) {
         lv_timer_delete(refresh_timer_);
         refresh_timer_ = nullptr;
@@ -97,14 +102,32 @@ void TitleBar::build() {
     lv_obj_clear_flag(core_obj_, LV_OBJ_FLAG_SCROLLABLE);
     reactive::bind_theme(core_obj_, view_model_.dark_mode_subject(), reactive::ThemeRole::Bar);
 
+    // The page's name in the display serif, then the rank: one square per
+    // page, the lit one this page (docs/UI.md). The rank sits at a fixed x so
+    // Tab moves the light along it and nothing else shifts.
     auto* title = lv_label_create(core_obj_);
     lv_label_bind_text(title, view_model_.title_subject(), nullptr);
-    lv_label_set_long_mode(title, LV_LABEL_LONG_DOT);
-    lv_obj_set_width(title, 142);
-    const lv_font_t* title_font = assets_.load_standard_font(14);
-    lv_obj_set_style_text_font(title, title_font ? title_font : &lv_font_montserrat_14, 0);
-    lv_obj_align(title, LV_ALIGN_LEFT_MID, 8, 0);
+    lv_label_set_long_mode(title, LV_LABEL_LONG_CLIP);
+    lv_obj_set_width(title, kRankX - 8 - 6);
+    const lv_font_t* title_font = assets_.load_display_font(metric::kTextHeading);
+    lv_obj_set_style_text_font(title, title_font ? title_font : &lv_font_montserrat_16, 0);
+    lv_obj_align(title, LV_ALIGN_LEFT_MID, 8, -1);
     reactive::bind_theme(title, view_model_.dark_mode_subject(), reactive::ThemeRole::Text);
+
+    rank_ = lv_obj_create(core_obj_);
+    lv_obj_remove_style_all(rank_);
+    lv_obj_set_size(rank_, kPageCount * kRankSquare + 2, kRankSquare + 2);
+    lv_obj_align(rank_, LV_ALIGN_LEFT_MID, kRankX, 0);
+    lv_obj_clear_flag(rank_, LV_OBJ_FLAG_SCROLLABLE);
+    // The bar's foot: a gold hairline, the edge of the board.
+    foot_ = lv_obj_create(core_obj_);
+    lv_obj_remove_style_all(foot_);
+    lv_obj_set_size(foot_, LV_PCT(100), 1);
+    lv_obj_align(foot_, LV_ALIGN_BOTTOM_MID, 0, 0);
+    lv_obj_set_style_bg_opa(foot_, LV_OPA_COVER, 0);
+    paint_board();
+    theme_observer_ = reactive::observe_obj(core_obj_, view_model_.dark_mode_subject(),
+                                            theme_changed_cb, this);
 
     auto* status = lv_obj_create(core_obj_);
     lv_obj_remove_style_all(status);
@@ -138,6 +161,26 @@ void TitleBar::build() {
     refresh_time();
     refresh_device_status();
     refresh_timer_ = lv_timer_create(refresh_timer_cb, 1000, this);
+}
+
+void TitleBar::paint_board() {
+    if (!rank_ || !lv_obj_is_valid(rank_)) {
+        return;
+    }
+    const auto p = view::palette(view_model_.is_dark_mode());
+    lv_obj_clean(rank_);
+    view::board::rank(rank_, 1, 1, kPageCount, kRankSquare, p,
+                      static_cast<int>(view_model_.current_page()));
+    lv_obj_set_style_bg_color(foot_, p.brass, 0);
+    // The bar has no border of its own any more: the foot rule is its edge.
+    lv_obj_set_style_border_side(core_obj_, LV_BORDER_SIDE_NONE, 0);
+}
+
+void TitleBar::theme_changed_cb(lv_observer_t* observer, lv_subject_t*) {
+    auto* self = static_cast<TitleBar*>(lv_observer_get_user_data(observer));
+    if (self) {
+        self->paint_board();
+    }
 }
 
 void TitleBar::refresh_time() {

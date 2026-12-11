@@ -15,6 +15,8 @@
 
 #pragma once
 
+#include <string>
+
 #include "base_widget.h"
 #include "creds_source.h"
 
@@ -81,6 +83,13 @@ private:
     lv_obj_t* badge_{nullptr};
     lv_obj_t* body_{nullptr};
     lv_obj_t* footer_{nullptr};
+    lv_obj_t* rank_box_{nullptr};
+    std::string footer_spec_;
+    int progress_{0};
+    int progress_count_{1};
+    void set_footer(const std::string& spec);
+    void set_progress(int index, int count);
+    void show_word_badge();
     int step_{0};
     service::FirstRunCreds creds_{};
     // The panel can open before the engine's first boot has handed the creds

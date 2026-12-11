@@ -8,6 +8,7 @@
 #include "dev_env.h"
 
 #include "asset_manager.h"
+#include "board.h"
 #include "bindings.h"
 #include "reach.h"
 #include "redact.h"
@@ -109,6 +110,13 @@ void StatusScreen::link_timer_cb(lv_timer_t* timer) {
 // pulled cable shows within a quarter of a second instead of never, and a
 // plugged-in one instead of up to five seconds later.
 void StatusScreen::refresh_link() {
+    if (clock_ && lv_obj_is_valid(clock_)) {
+        const bool dark = lv_subject_get_int(view_model().dark_mode_subject()) != 0;
+        const service::Freshness fresh = service::assess(
+            g_ever_reached, g_last_ok_ms, g_last_attempt_ok, now_ms(), kStatusStaleMs);
+        view::board::set_clock(clock_, static_cast<int>(now_ms() - g_last_ok_ms), kStatusStaleMs,
+                               fresh.state == service::Liveness::Lost, view::palette(dark));
+    }
     if (!target_value_ || !lv_obj_is_valid(target_value_)) {
         return;
     }
@@ -159,55 +167,38 @@ void StatusScreen::render() {
     lv_obj_clean(content_);
     hint_ = nullptr;
     target_value_ = nullptr;
+    clock_ = nullptr;
 
     const bool dark = lv_subject_get_int(view_model().dark_mode_subject()) != 0;
     const ThemePalette p = palette(dark);
+    const board::Type t = board::type(assets());
     const service::Freshness fresh = service::assess(
         g_ever_reached, g_last_ok_ms, g_last_attempt_ok, now_ms(), kStatusStaleMs);
 
-    auto* f_head  = assets().load_standard_font(metric::kTextTitle, app::StandardFontWeight::Bold);
-    auto* f_label = assets().load_standard_font(metric::kTextLabel, app::StandardFontWeight::Regular);
-    auto* f_value = assets().load_standard_font(metric::kTextValue, app::StandardFontWeight::Bold);
-    auto* f_note  = assets().load_standard_font(metric::kTextNote, app::StandardFontWeight::Regular);
-    const auto face = [](lv_font_t* f) -> const lv_font_t* {
-        return f ? f : &lv_font_montserrat_12;
-    };
-
-    const auto text_at = [&](const char* s, const lv_font_t* font, lv_color_t colour, int y) {
-        auto* l = lv_label_create(content_);
-        lv_label_set_text(l, s);
-        lv_obj_set_style_text_font(l, font, 0);
-        lv_obj_set_style_text_color(l, colour, 0);
-        lv_obj_align(l, LV_ALIGN_TOP_LEFT, metric::kGutter, y);
-        return l;
-    };
-
-    const auto rule_at = [&](int y) {
-        auto* r = lv_obj_create(content_);
-        lv_obj_remove_style_all(r);
-        lv_obj_set_size(r, kScreenWidth - (metric::kGutter * 2), metric::kHairline);
-        lv_obj_set_style_bg_color(r, p.border, 0);
-        lv_obj_set_style_bg_opa(r, LV_OPA_COVER, 0);
-        lv_obj_align(r, LV_ALIGN_TOP_LEFT, metric::kGutter, y);
-    };
-
     // --- nothing has ever answered ----------------------------------------
     if (fresh.state == service::Liveness::NeverReached) {
-        text_at(service::headline(fresh.state), face(f_head), p.error, 6);
-        text_at("Nothing here is measured.", face(f_note), p.text_secondary, 25);
-        rule_at(46);
-        text_at("Waiting for a P4wnP1 service at", face(f_note), p.text_disabled, 56);
-        text_at(endpoint_label().c_str(), face(f_value), p.brass, 72);
+        board::text(content_, service::headline(fresh.state), t.heading, p.error,
+                    metric::kGutter, 4);
+        board::text(content_, "Nothing here is measured.", t.note, p.text_secondary,
+                    metric::kGutter, 30);
+        board::rule(content_, metric::kGutter, 50, kScreenWidth - metric::kGutter * 2, p.border);
+        board::caption(content_, "Waiting for the service at", t, p, metric::kGutter, 58);
+        board::text(content_, endpoint_label().c_str(), t.mono, p.text, metric::kGutter, 72);
         render_hint();
         return;
     }
 
     // --- there is a reading, fresh or not ---------------------------------
+    // The headline in the serif, beside the clock: the clock's ring is the
+    // reading's age against the point where it stops counting as current
+    // (docs/UI.md, "the clock"). Its colour follows the headline's.
     const bool live = fresh.state == service::Liveness::Live;
-    const lv_color_t head_colour = live ? p.success
-                                        : (fresh.state == service::Liveness::Lost ? p.error
-                                                                                  : p.warning);
-    text_at(service::headline(fresh.state), face(f_note), head_colour, 0);
+    const bool lost = fresh.state == service::Liveness::Lost;
+    const lv_color_t head_colour = live ? p.success : (lost ? p.error : p.warning);
+    clock_ = board::clock(content_, metric::kGutter, 6, 14, p);
+    board::set_clock(clock_, static_cast<int>(now_ms() - g_last_ok_ms), kStatusStaleMs, lost, p);
+    board::text(content_, service::headline(fresh.state), t.heading, head_colour,
+                metric::kGutter + 20, 1);
 
     // The age is the whole point: a figure with no timestamp invites the
     // reader to assume it is current.
@@ -223,40 +214,32 @@ void StatusScreen::render() {
     {
         auto* where = lv_label_create(content_);
         lv_label_set_text(where, stamp);
-        lv_obj_set_style_text_font(where, face(f_note), 0);
+        lv_obj_set_style_text_font(where, live ? t.mono : t.note, 0);
         lv_obj_set_style_text_color(where, live ? p.text_disabled : head_colour, 0);
-        lv_obj_align(where, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 0);
+        lv_obj_align(where, LV_ALIGN_TOP_RIGHT, -metric::kGutter, 6);
     }
-    rule_at(18);  // clear of the headline's descenders ("Service up")
+    board::rule(content_, metric::kGutter, 25, kScreenWidth - metric::kGutter * 2, p.border);
 
     // When the reading is not current, every figure under it is last-known.
     // Dimming them is the difference between reporting and asserting.
     const lv_color_t value_colour = live ? p.text : p.text_disabled;
     const lv_color_t dim_colour = p.text_disabled;
 
-    int y = 22;
-    const auto row = [&](const char* name, const char* value, lv_color_t colour) {
-        auto* k = lv_label_create(content_);
-        lv_label_set_text(k, name);
-        lv_obj_set_style_text_font(k, face(f_label), 0);
-        lv_obj_set_style_text_color(k, p.text_secondary, 0);
-        lv_obj_align(k, LV_ALIGN_TOP_LEFT, metric::kGutter, y);
-
-        // Order matters: width and long-mode must be set BEFORE the text, or
-        // LVGL computes the ellipsis against the content width (not the column
-        // width) and the value wraps onto the next row instead of being dotted.
-        // That wrap was the "RNDIS net, CDC ECM" bleeding onto the Target line.
-        // The explicit one-line height is the belt-and-suspenders: a value can
-        // never grow a second line, whatever the text.
-        auto* v = lv_label_create(content_);
-        lv_obj_set_style_text_font(v, face(f_value), 0);
-        lv_obj_set_style_text_color(v, colour, 0);
-        lv_obj_set_width(v, kScreenWidth - metric::kGutter * 2 - kValueColumn);
-        lv_obj_set_height(v, lv_font_get_line_height(face(f_value)));
-        lv_label_set_long_mode(v, LV_LABEL_LONG_DOT);
-        lv_label_set_text(v, value);
-        lv_obj_align(v, LV_ALIGN_TOP_LEFT, metric::kGutter + kValueColumn, y);
-        y += kListPitch;
+    // Five rows: 28 + 5 x 13 = 93, and the hint line starts at 95. A sixth
+    // row is what printed "Jobs" through the hint in 0.6.2 and 0.6.3.
+    constexpr int kRowsTop = 28;
+    constexpr int kRowPitch = 13;
+    int y = kRowsTop;
+    const int value_x = metric::kGutter + kValueColumn;
+    const int value_w = kScreenWidth - metric::kGutter - value_x;
+    const auto row = [&](const char* name, const char* value, lv_color_t colour,
+                         const lv_font_t* font) {
+        // The caption is 10 px against a 12 px value: drop it 2 px so the two
+        // share a baseline.
+        board::caption(content_, name, t, p, metric::kGutter, y + 2);
+        auto* v = board::line(content_, value, font, colour, value_x,
+                              y + (font == t.mono ? 1 : 0), value_w);
+        y += kRowPitch;
         return v;
     };
     const auto shown = [&](bool emphasised) { return emphasised ? value_colour : dim_colour; };
@@ -280,10 +263,8 @@ void StatusScreen::render() {
 #endif
     const std::string wifi = service::describe_wifi(service::display_wifi(g_snapshot.wifi));
 
-    // Five rows is what fits above the hint line: 22 + 5 x 14 = 92, and the
-    // hint sits at 96..109. A sixth row is what printed "Jobs" through the
-    // hint in 0.6.2 and 0.6.3.
-    row("USB", g_snapshot.usb_ok ? usb.c_str() : "unknown", shown(g_snapshot.usb_composed));
+    row("USB", g_snapshot.usb_ok ? usb.c_str() : "unknown", shown(g_snapshot.usb_composed),
+        g_snapshot.usb_composed ? t.strong : t.text);
 
     // Whether a computer is on the other end. Read here, not from the
     // service: the service does not say, and it is the first thing to check
@@ -291,30 +272,32 @@ void StatusScreen::render() {
     // refresh_link().
     const service::UsbLink link = service::read_usb_link();
     target_value_ = row("Target", service::usb_link_action(link),
-                        link == service::UsbLink::Connected ? p.success : p.warning);
+                        link == service::UsbLink::Connected ? p.success : p.warning, t.strong);
     shown_link_ = static_cast<int>(link);
 
-    row("Wi-Fi", g_snapshot.wifi_ok ? wifi.c_str() : "unavailable", shown(g_snapshot.wifi_ok));
+    row("Wi-Fi", g_snapshot.wifi_ok ? wifi.c_str() : "unavailable", shown(g_snapshot.wifi_ok),
+        t.text);
 
+    // Addresses are quoted exactly, so they are set in the mono.
     if (usbeth.empty() && wlan.empty()) {
         std::snprintf(buf, sizeof(buf), "none");
     }
     else {
         std::snprintf(buf, sizeof(buf), "%s%s%s%s%s",
                       usbeth.empty() ? "" : "usb ", usbeth.c_str(),
-                      (!usbeth.empty() && !wlan.empty()) ? "   " : "",
+                      (!usbeth.empty() && !wlan.empty()) ? "  " : "",
                       wlan.empty() ? "" : "wlan ", wlan.c_str());
     }
-    row("Address", buf, shown(!usbeth.empty() || !wlan.empty()));
+    row("Address", buf, shown(!usbeth.empty() || !wlan.empty()), t.mono);
 
     if (g_snapshot.reflexes_ok) {
-        std::snprintf(buf, sizeof(buf), "%d running   %d/%d reflexes armed",
+        std::snprintf(buf, sizeof(buf), "%d running   %d of %d reflexes armed",
                       g_snapshot.jobs_running, g_snapshot.reflexes_armed, g_snapshot.reflexes);
     }
     else {
         std::snprintf(buf, sizeof(buf), "%d running", g_snapshot.jobs_running);
     }
-    row("Jobs", buf, shown(g_snapshot.jobs_running > 0));
+    row("Jobs", buf, shown(g_snapshot.jobs_running > 0), t.text);
 
     render_hint();
 }
@@ -329,8 +312,6 @@ void StatusScreen::render_hint() {
     }
     const bool dark = lv_subject_get_int(view_model().dark_mode_subject()) != 0;
     const ThemePalette p = palette(dark);
-    auto* f_note = assets().load_standard_font(metric::kTextNote, app::StandardFontWeight::Regular);
-
     // The five icons under this line have no words of their own, so the line
     // names the one that is lit, then the three keys of the whole app.
     // Plain ASCII: the Font-Awesome LV_SYMBOL_* arrows do not exist in this
@@ -340,23 +321,19 @@ void StatusScreen::render_hint() {
     };
     const int32_t lit = view_model().nav_cursor();
     const char* name = (lit >= 0 && lit < 5) ? kIconNames[lit] : "";
-    char text[96];
-    // Short enough for one line at 300 px. "arrows move" went: the arrows
-    // are the only keys that light an icon, so the lit icon says it.
-    std::snprintf(text, sizeof(text), "%s   |   Enter select   Tab pages", name);
-
-    hint_ = lv_label_create(content_);
-    const lv_font_t* hint_font = f_note ? f_note : &lv_font_montserrat_12;
-    lv_obj_set_style_text_font(hint_, hint_font, 0);
-    lv_obj_set_style_text_color(hint_, p.brass, 0);
-    // Width, long mode and ONE line of height before the text, or LONG_DOT
-    // does not clip: the label wrapped, and being bottom-anchored its second
-    // line grew UP through the endpoint on the "No service" screen.
-    lv_obj_set_width(hint_, kScreenWidth - metric::kGutter * 2);
-    lv_obj_set_height(hint_, lv_font_get_line_height(hint_font));
-    lv_label_set_long_mode(hint_, LV_LABEL_LONG_DOT);
-    lv_label_set_text(hint_, text);
+    // "arrows move" went: the arrows are the only keys that light an icon,
+    // so the lit icon says it.
+    // The lit icon's name in brass, then the two keys of the whole app as
+    // caps. One row, held in a container so it can be replaced whole.
+    const board::Type t = board::type(assets());
+    hint_ = lv_obj_create(content_);
+    lv_obj_remove_style_all(hint_);
+    lv_obj_clear_flag(hint_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(hint_, kScreenWidth - metric::kGutter * 2, 15);
     lv_obj_align(hint_, LV_ALIGN_BOTTOM_LEFT, metric::kGutter, -1);
+    board::line(hint_, name, t.strong, p.brass, 0, 0, 110);
+    auto* keys = board::key_hints(hint_, "Enter select  Tab pages", t, p, 0, 0);
+    lv_obj_align(keys, LV_ALIGN_TOP_RIGHT, 0, 0);
 }
 
 void StatusScreen::nav_cursor_changed(lv_observer_t* observer, lv_subject_t*) {

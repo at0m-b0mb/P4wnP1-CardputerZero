@@ -168,36 +168,54 @@ lv_font_t* AssetManager::load_font(const std::filesystem::path& file_name, uint3
 #endif
 }
 
-lv_font_t* AssetManager::load_standard_font(uint32_t size, StandardFontWeight weight) {
+// The system face, for the scripts the bundled faces do not cover (the zh
+// locales). On the device it is Noto Sans CJK; the simulator has it only when
+// P4WNP1_FONT_DIR points at a copy of the device's two .ttc files.
+lv_font_t* AssetManager::load_system_font(uint32_t size, StandardFontWeight weight) {
 #if USE_DESKTOP
-    // The device draws in Noto Sans CJK, whose line box is taller than the
-    // built-in Montserrat; a simulator without it hid every overlap that only
-    // showed on the board. P4WNP1_FONT_DIR points at a copy of the device's
-    // two .ttc files (not shipped: they are the OS's, and 37 MB).
     const char* dir = std::getenv("P4WNP1_FONT_DIR");
     if (!dir || !dir[0]) {
-        LV_UNUSED(size);
-        LV_UNUSED(weight);
         return nullptr;
     }
     const std::string path = std::string(dir) + (weight == StandardFontWeight::Regular
                                                      ? "/NotoSansCJK-Regular.ttc"
                                                      : "/NotoSansCJK-Medium.ttc");
-    auto* font = load_font(path, size);
-    if (font) {
-        font->fallback = fallback_font(size);
-    }
-    return font;
 #else
-    const char* path = weight == StandardFontWeight::Regular
-                           ? kNotoSansCjkRegular
-                           : kNotoSansCjkBold;
+    const char* path = weight == StandardFontWeight::Regular ? kNotoSansCjkRegular
+                                                             : kNotoSansCjkBold;
+#endif
     auto* font = load_font(path, size);
     if (font) {
         font->fallback = fallback_font(size);
     }
     return font;
-#endif
+}
+
+lv_font_t* AssetManager::load_face(const char* file, uint32_t size, StandardFontWeight weight) {
+    auto* font = load_font(file, size);
+    if (!font) {
+        // No bundled face (an old asset root): the system face as before.
+        return load_system_font(size, weight);
+    }
+    if (!font->fallback) {
+        const lv_font_t* system = load_system_font(size, weight);
+        font->fallback = system ? system : fallback_font(size);
+    }
+    return font;
+}
+
+lv_font_t* AssetManager::load_standard_font(uint32_t size, StandardFontWeight weight) {
+    return load_face(weight == StandardFontWeight::Regular ? "Inter-Regular.ttf"
+                                                           : "Inter-SemiBold.ttf",
+                     size, weight);
+}
+
+lv_font_t* AssetManager::load_display_font(uint32_t size) {
+    return load_face("SourceSerif4-Semibold.ttf", size, StandardFontWeight::Bold);
+}
+
+lv_font_t* AssetManager::load_mono_font(uint32_t size) {
+    return load_face("JetBrainsMono-Regular.ttf", size, StandardFontWeight::Regular);
 }
 
 void AssetManager::add_root_if_valid(std::filesystem::path path) {

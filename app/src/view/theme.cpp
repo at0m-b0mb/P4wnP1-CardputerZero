@@ -29,6 +29,11 @@ ThemePalette palette(bool dark_mode) {
         c(color::kSuccess),
         c(color::kWarning),
         c(color::kError),
+        c(color::kSquareLight),
+        c(color::kSquareDark),
+        c(color::kKeycap),
+        c(color::kKeyEdge),
+        c(color::kKeyLegend),
     };
 }
 

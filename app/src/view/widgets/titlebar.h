@@ -22,7 +22,15 @@ public:
 
     void build() override;
 
+    // Eight pages, one square each; the rank starts where the longest title
+    // ("Bluetooth" in the serif) has ended.
+    static constexpr int kPageCount = 8;
+    static constexpr int kRankSquare = 8;
+    static constexpr int kRankX = 94;
+
 private:
+    void paint_board();
+    static void theme_changed_cb(lv_observer_t* observer, lv_subject_t* subject);
     void refresh_time();
     void refresh_device_status();
     static void refresh_timer_cb(lv_timer_t* timer);
@@ -35,6 +43,9 @@ private:
     lv_obj_t* battery_icon_label_{nullptr};
     lv_obj_t* battery_percent_label_{nullptr};
     lv_timer_t* refresh_timer_{nullptr};
+    lv_obj_t* rank_{nullptr};
+    lv_obj_t* foot_{nullptr};
+    lv_observer_t* theme_observer_{nullptr};
     uint32_t refresh_tick_{0};
 };
 

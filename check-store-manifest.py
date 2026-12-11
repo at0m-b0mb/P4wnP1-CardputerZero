@@ -47,7 +47,8 @@ def png_size(path):
 
 
 # Mean per-channel difference (0-255) between the two icons at 64x64 on
-# black. Measured: the bolt store icon against the launcher icon 0.2; the old
+# black. Measured: the bolt store icon against the launcher icon 0.2 (the
+# crowned pawn of 0.9.6, both drawn by tools_gen_icon.py: 0.4); the old
 # bar-chart icon 38.8; an unrelated photo 46.4.
 ICON_MATCH_LIMIT = 8.0
 

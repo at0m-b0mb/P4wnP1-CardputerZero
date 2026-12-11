@@ -446,14 +446,19 @@ The counter page uses direct keyboard shortcuts:
 
 ### Fonts and Assets
 
-Device builds use Noto Sans CJK Medium for the default bold text and Noto Sans CJK Regular for regular-weight text. They are loaded through FreeType from:
+The panel ships its own three faces in `assets/fonts/` (SIL Open Font License 1.1, licences beside them):
+Inter for text, Source Serif 4 Semibold for titles and headline figures, JetBrains Mono for values quoted
+exactly. Device and desktop builds load the same files through FreeType, so the simulator draws with the
+device's metrics. Each face falls back to the system's Noto Sans CJK (for scripts it lacks), loaded from:
 
 ```text
 /usr/share/fonts/opentype/noto/NotoSansCJK-Medium.ttc
 /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
 ```
 
-When either system font is unavailable, the UI falls back to LVGL's built-in Montserrat fonts. Desktop builds always use the fallback fonts. Runtime icon and other asset fonts remain under:
+and then to LVGL's built-in Montserrat. Where each face is used, and why, is in `../docs/UI.md`. Runtime icon
+and other asset fonts remain under:
+
 
 ```text
 assets/fonts/

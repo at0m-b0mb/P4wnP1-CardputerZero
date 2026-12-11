@@ -11,6 +11,7 @@
 #include "bindings.h"
 #include "rpc_client.h"
 #include "token_source.h"
+#include "board.h"
 #include "theme.h"
 #include "ui_const.h"
 
@@ -221,14 +222,15 @@ void BluetoothScreen::render() {
         const char* avail = g_info.available ? "Bluetooth ready" : "No Bluetooth";
         auto* status = lv_label_create(content_);
         lv_label_set_text(status, avail);
-        lv_obj_set_style_text_font(status, face(f_label), 0);
+        lv_obj_set_style_text_font(status, face(f_value), 0);
         lv_obj_set_style_text_color(status, g_info.available ? p.success : p.error, 0);
         lv_obj_align(status, LV_ALIGN_TOP_LEFT, metric::kGutter, 1);
 
         if (!g_info.name.empty()) {
             auto* name = lv_label_create(content_);
             lv_label_set_text(name, g_info.name.c_str());
-            lv_obj_set_style_text_font(name, face(f_value), 0);
+            // The adapter's name, quoted exactly: mono.
+            lv_obj_set_style_text_font(name, view::board::type(assets()).mono, 0);
             lv_obj_set_style_text_color(name, p.text, 0);
             lv_obj_set_width(name, 160);
             lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
@@ -240,9 +242,10 @@ void BluetoothScreen::render() {
 
         // Line 2: status flags as pip-dot + label pairs
         {
-            constexpr int kPipSz = 4;
+            // Each flag is a piece: solid when it holds, an empty ring when not.
+            constexpr int kPipSz = 6;
             const int pip_vy = (lv_font_get_line_height(face(f_note)) - kPipSz) / 2;
-            const int fy = 15;
+            const int fy = 16;
 
             // Each label is MEASURED, not given a fixed width: the fixed 42 px
             // for "Hidden" was narrower than the face draws it, so the next
@@ -260,8 +263,12 @@ void BluetoothScreen::render() {
                 lv_obj_remove_style_all(dot);
                 lv_obj_set_size(dot, kPipSz, kPipSz);
                 lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-                lv_obj_set_style_bg_color(dot, f.active ? p.brass : p.border, 0);
-                lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
+                lv_obj_set_style_bg_color(dot, p.shine, 0);
+                lv_obj_set_style_bg_opa(dot, f.active ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+                if (!f.active) {
+                    lv_obj_set_style_border_color(dot, p.text_disabled, 0);
+                    lv_obj_set_style_border_width(dot, 1, 0);
+                }
                 lv_obj_align(dot, LV_ALIGN_TOP_LEFT, fx, fy + pip_vy);
 
                 auto* fl = lv_label_create(content_);
@@ -280,7 +287,7 @@ void BluetoothScreen::render() {
                 lv_obj_remove_style_all(dot);
                 lv_obj_set_size(dot, kPipSz, kPipSz);
                 lv_obj_set_style_radius(dot, LV_RADIUS_CIRCLE, 0);
-                lv_obj_set_style_bg_color(dot, p.brass, 0);
+                lv_obj_set_style_bg_color(dot, p.shine, 0);
                 lv_obj_set_style_bg_opa(dot, LV_OPA_COVER, 0);
                 lv_obj_align(dot, LV_ALIGN_TOP_LEFT, fx, fy + pip_vy);
 
@@ -400,17 +407,7 @@ draw_band:
             break;
     }
 
-    auto* band = lv_obj_create(content_);
-    lv_obj_remove_style_all(band);
-    lv_obj_set_size(band, kScreenWidth, kBandHeight);
-    lv_obj_set_style_bg_color(band, p.surface, 0);
-    lv_obj_set_style_bg_opa(band, LV_OPA_COVER, 0);
-    lv_obj_set_style_border_color(band, p.border, 0);
-    lv_obj_set_style_border_width(band, metric::kHairline, 0);
-    lv_obj_set_style_border_side(band, LV_BORDER_SIDE_TOP, 0);
-    lv_obj_set_style_pad_all(band, 0, 0);
-    lv_obj_clear_flag(band, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_align(band, LV_ALIGN_BOTTOM_MID, 0, 0);
+    auto* band = view::board::band(content_, p, false);
 
     auto* text = lv_label_create(band);
     lv_label_set_text(text, message);
@@ -422,11 +419,7 @@ draw_band:
     lv_obj_align(text, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 0));
 
     if (state == 1) {
-        auto* k = lv_label_create(band);
-        lv_label_set_text(k, keys);
-        lv_obj_set_style_text_font(k, face(f_note), 0);
-        lv_obj_set_style_text_color(k, p.text_secondary, 0);
-        lv_obj_align(k, LV_ALIGN_TOP_LEFT, metric::kGutter, band_line_y(face(f_note), 1));
+        view::board::key_hints(band, keys, view::board::type(assets()), p, metric::kGutter, band_line_y(face(f_note), 1));
     }
 }
 

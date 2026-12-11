@@ -19,16 +19,18 @@ int page_to_int(model::AppPage page) {
 // row nothing on screen told you which of the six pages you were on -- or that
 // there were six. The name plus "n/6" is the whole wayfinding: where you are,
 // how many there are, and (with the Tab hint) that more exist.
+// The page's name only: where it sits among the eight is the rank beside it
+// in the title bar (docs/UI.md), so "2/8" is no longer spelled out.
 std::string page_title(model::AppPage page) {
     switch (page) {
-        case model::AppPage::Status:    return "P4wnP1  1/8";
-        case model::AppPage::Cable:     return "USB Cable  2/8";
-        case model::AppPage::Payloads:  return "Payloads  3/8";
-        case model::AppPage::Loadouts:  return "Loadouts  4/8";
-        case model::AppPage::Jobs:      return "Jobs  5/8";
-        case model::AppPage::Network:   return "Network  6/8";
-        case model::AppPage::Bluetooth: return "Bluetooth  7/8";
-        case model::AppPage::System:    return "System  8/8";
+        case model::AppPage::Status:    return "P4wnP1";
+        case model::AppPage::Cable:     return "Cable";
+        case model::AppPage::Payloads:  return "Payloads";
+        case model::AppPage::Loadouts:  return "Loadouts";
+        case model::AppPage::Jobs:      return "Jobs";
+        case model::AppPage::Network:   return "Network";
+        case model::AppPage::Bluetooth: return "Bluetooth";
+        case model::AppPage::System:    return "System";
     }
     return "P4wnP1";
 }
