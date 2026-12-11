@@ -49,6 +49,9 @@ struct RunOutcome {
 struct ActionOutcome {
     bool ok = false;
     std::string error;
+    // Power calls only: ok, but taken as done because the line went down
+    // mid-call rather than because an answer said so (see reboot()).
+    bool unconfirmed = false;
 };
 
 struct RpcResult {
@@ -56,6 +59,10 @@ struct RpcResult {
     long http_status = 0;
     std::string body;
     std::string error;  // transport-level failure, empty when the server answered
+    // The request was sent on a live connection and then no complete answer
+    // came back: the server took it and the line went down. Distinct from
+    // "could not connect", where nothing was listening at all.
+    bool dropped = false;
 };
 
 // A Bluetooth address as the engine sends it (proto bytes, base64 in JSON)
@@ -172,6 +179,12 @@ public:
     //
     // Reboot and shutdown end the session that is running the panel. Both are
     // confirmed on screen before they are called; neither is undoable.
+    //
+    // The engine cancels its own servers the moment it takes either call, so
+    // the reply usually never arrives: the connection drops. That is what
+    // success looks like here, and it is returned as ok with `unconfirmed`
+    // set. A refusal, or nothing listening, is still an error. The caller
+    // must still notice if the device does not go down (system_screen.cpp).
     ActionOutcome reboot();
     ActionOutcome shutdown();
 

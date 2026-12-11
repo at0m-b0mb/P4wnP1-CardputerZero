@@ -371,6 +371,49 @@ int main(int argc, char** argv) {
         check(!out.ok, "a reboot with no service fails");
         check(out.error.rfind("no service", 0) == 0,
               "...and says NO SERVICE, not that the device refused");
+        check(!out.unconfirmed, "...and is not taken as done");
+    }
+    {
+        // The device report (0.9.7): the engine took Shutdown and closed its
+        // servers without answering; the panel said "no service: Empty reply
+        // from server" while the device halted underneath it.
+        service::RpcClient client(base, good);
+        const std::string arm = "curl -s -o /dev/null '" + base + "/__drop_method/Shutdown';";
+        check(std::system(arm.c_str()) == 0, "a dropped line can be armed");
+        const service::RpcResult raw = client.call("Shutdown");
+        check(!raw.ok && !raw.error.empty() && raw.dropped,
+              "control: the raw call fails, marked as dropped mid-call");
+        check(std::system(arm.c_str()) == 0, "...armed again");
+        const service::ActionOutcome out = client.shutdown();
+        check(out.ok && out.unconfirmed, "a shutdown whose line drops is taken as done");
+        check(out.error.empty(), "...with no error to show");
+    }
+    {
+        service::RpcClient client(base, good);
+        const std::string arm = "curl -s -o /dev/null '" + base + "/__drop_method/Reboot';";
+        check(std::system(arm.c_str()) == 0, "a dropped reboot can be armed");
+        const service::ActionOutcome out = client.reboot();
+        check(out.ok && out.unconfirmed, "a reboot whose line drops is taken as done too");
+    }
+    {
+        service::RpcClient client(base, good);
+        const service::ActionOutcome out = client.shutdown();
+        check(out.ok && !out.unconfirmed, "an answered shutdown is ok and confirmed");
+        const std::string cmd = "curl -s -o /dev/null '" + base +
+                                "/__refuse_method/Shutdown/not%20now';";
+        check(std::system(cmd.c_str()) == 0, "a shutdown refusal can be armed");
+        const service::ActionOutcome refused = client.shutdown();
+        check(!refused.ok && !refused.unconfirmed && refused.error == "not now",
+              "a refused shutdown is still an error, and says why");
+    }
+    {
+        // The other calls are not affected: a dropped line on an ordinary
+        // read stays a failure.
+        service::RpcClient client(base, good);
+        const std::string arm = "curl -s -o /dev/null '" + base + "/__drop_method/GetWiFiState';";
+        check(std::system(arm.c_str()) == 0, "a dropped read can be armed");
+        const service::StatusSnapshot snap = client.fetch_status();
+        check(!snap.wifi_ok, "a dropped read is still a failed read");
     }
 
     std::printf("\n%s\n", failures == 0 ? "ALL RPC CHECKS PASS" : "RPC FAILURES PRESENT");

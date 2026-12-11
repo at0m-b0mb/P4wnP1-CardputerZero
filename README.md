@@ -52,14 +52,14 @@ dependency is missing. The log is at `/var/log/p4wnp1_panel-engine-install.log`.
 the same store package, so the setup screen does the rest:
 
 ```bash
-sudo apt install ./P4wnP1_0.9.7_rev1_arm64.deb
+sudo apt install ./P4wnP1_0.9.8_rev1_arm64.deb
 ```
 
 Or install the engine yourself first, and the setup screen never appears. Both files are on
 this repository's [latest release](https://github.com/at0m-b0mb/P4wnP1-CardputerZero/releases/latest):
 
 ```bash
-sudo apt install ./p4wnp1-aloa_0.9.4-1_arm64.deb ./P4wnP1_0.9.7_rev1_arm64.deb
+sudo apt install ./p4wnp1-aloa_0.9.4-1_arm64.deb ./P4wnP1_0.9.8_rev1_arm64.deb
 ```
 
 `0.9.4-1` is the engine from the

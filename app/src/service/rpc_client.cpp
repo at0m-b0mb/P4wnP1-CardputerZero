@@ -165,6 +165,13 @@ RpcResult RpcClient::call(const std::string& method, const std::string& json_bod
     }
     else {
         result.error = curl_easy_strerror(code);
+        // Connected, sent, then nothing: an empty reply, a reset while
+        // reading, a cut-off body, or silence after the connection was made.
+        curl_off_t connect_us = 0;
+        curl_easy_getinfo(curl, CURLINFO_CONNECT_TIME_T, &connect_us);
+        result.dropped = code == CURLE_GOT_NOTHING || code == CURLE_RECV_ERROR ||
+                         code == CURLE_PARTIAL_FILE ||
+                         (code == CURLE_OPERATION_TIMEDOUT && connect_us > 0);
     }
 
     curl_slist_free_all(headers);
@@ -452,12 +459,28 @@ std::string RpcClient::job_label(int id) {
 // The device itself
 // ---------------------------------------------------------------------------
 
+namespace {
+
+ActionOutcome power_outcome(const RpcResult& result, ActionOutcome refused) {
+    if (!result.ok && result.dropped) {
+        ActionOutcome out;
+        out.ok = true;
+        out.unconfirmed = true;
+        return out;
+    }
+    return refused;
+}
+
+} // namespace
+
 ActionOutcome RpcClient::reboot() {
-    return outcome_of(call("Reboot"), "the service would not reboot");
+    const RpcResult r = call("Reboot");
+    return power_outcome(r, outcome_of(r, "the service would not reboot"));
 }
 
 ActionOutcome RpcClient::shutdown() {
-    return outcome_of(call("Shutdown"), "the service would not shut down");
+    const RpcResult r = call("Shutdown");
+    return power_outcome(r, outcome_of(r, "the service would not shut down"));
 }
 
 ActionOutcome RpcClient::set_led_blink(int count) {

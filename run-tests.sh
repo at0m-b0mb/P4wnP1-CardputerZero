@@ -38,6 +38,14 @@ clang++ -std=c++17 -Wall -Wextra \
   src/service/freshness.cpp tests/test_freshness.cpp -o "$OUT/freshness"
 run "reading freshness" "$OUT/freshness"
 
+clang++ -std=c++17 -Wall -Wextra \
+  src/service/backlight.cpp tests/test_backlight.cpp -o "$OUT/backlight"
+run "backlight for a shutdown" "$OUT/backlight"
+
+clang++ -std=c++17 -Wall -Wextra \
+  src/service/power_prep.cpp tests/test_power_prep.cpp -o "$OUT/powerprep"
+run "hotspot down before power-off" "$OUT/powerprep"
+
 clang++ -std=c++17 -Wall -Wextra -I"$JSON" \
   src/service/catalog.cpp tests/test_catalog.cpp -o "$OUT/catalog"
 run "stored items and jobs" "$OUT/catalog"

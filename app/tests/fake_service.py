@@ -92,6 +92,8 @@ ran = []               # every scriptPath the client asked us to run
 acted = []             # every {msg} action: loadout deploy/startup/delete
 refuse_deploy = [None] # set to a message to make the next deploy fail
 refuse_next = {}       # method -> message, to make one call fail
+drop_next = set()      # methods whose next call is read and then hung up on,
+                       # as the engine does when it takes Shutdown or Reboot
 
 # What each running job's source looks like. The service has no RPC saying
 # which FILE a job came from, so a label can only come from the source text --
@@ -133,6 +135,9 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"ran": ran})
         elif self.path == "/__acted":
             self._send(200, {"acted": acted})
+        elif self.path.startswith("/__drop_method/"):
+            drop_next.add(self.path[len("/__drop_method/"):])
+            self._send(200, {"ok": True})
         elif self.path.startswith("/__refuse_method/"):
             rest = self.path[len("/__refuse_method/"):]
             method, _, message = rest.partition("/")
@@ -162,6 +167,13 @@ class Handler(BaseHTTPRequestHandler):
 
         if method in refuse_next:
             self._send(400, {"error": refuse_next.pop(method)})
+            return
+
+        if method in drop_next:
+            # Took the call, then went away without a word: no status line,
+            # no body, connection closed.
+            drop_next.discard(method)
+            self.close_connection = True
             return
 
         if method == "HIDGetRunningJobState":

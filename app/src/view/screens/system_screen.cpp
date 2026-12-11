@@ -8,6 +8,8 @@
 #include "dev_env.h"
 
 #include "asset_manager.h"
+#include "backlight.h"
+#include "power_prep.h"
 #include "bindings.h"
 #include "cable_screen.h"
 #include "onboarding.h"
@@ -200,6 +202,35 @@ std::string run_unit_state() {
     }
     while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
     return out;
+}
+
+// --- after a reboot or shutdown has been asked for ---------------------------
+// The engine usually takes the call without answering (it closes its servers
+// as it goes down), so "it worked" is only ever known by the panel ceasing to
+// exist. If this panel is still running this long after, it did not happen:
+// the screen comes back and says so instead of sitting on a dark display or a
+// message that is no longer true.
+constexpr uint32_t kPowerGiveUpMs = 20000;
+lv_timer_t* g_power_watch = nullptr;
+int g_backlight_before = -1;  // what set_backlight() replaced, -1 for nothing
+
+void stop_power_watch() {
+    if (g_power_watch) {
+        lv_timer_delete(g_power_watch);
+        g_power_watch = nullptr;
+    }
+}
+
+void power_watch_tick(lv_timer_t* timer) {
+    auto* view_model = static_cast<viewmodel::BaseViewModel*>(lv_timer_get_user_data(timer));
+    stop_power_watch();
+    service::restore_backlight(g_backlight_before);
+    g_backlight_before = -1;
+    g_going_down = false;
+    g_message = g_pending == SystemAction::Reboot
+                    ? "Still running 20 s later: the reboot did not happen."
+                    : "Still running 20 s later: the shutdown did not happen.";
+    view_model->set_deploy_state(4);
 }
 
 void stop_uninstall_watch() {
@@ -553,18 +584,62 @@ void confirm_system_action(viewmodel::BaseViewModel& view_model) {
     const bool rebooting = g_pending == SystemAction::Reboot;
 
     g_going_down = true;
+
+    // The hotspot first. The engine powers off without systemd, so the
+    // hotspot unit's own stop never runs and the kernel would shut the Wi-Fi
+    // driver down with uap0 still up, which hung the device (power_prep.h).
+    if (service::interface_present(service::kHotspotInterface)) {
+        g_message = "Stopping the hotspot first...";
+        view_model.set_deploy_state(3);
+        lv_refr_now(nullptr);
+        const std::string said = hotspot_systemctl("stop");
+        for (int i = 0; i < 20 && service::interface_present(service::kHotspotInterface); ++i) {
+            usleep(250 * 1000);  // down() deletes uap0 as its last radio step
+        }
+        probe_hotspot();
+        if (service::interface_present(service::kHotspotInterface)) {
+            // One line in the band, so short; systemctl's answer goes to the
+            // log for whoever looks.
+            g_going_down = false;
+            if (!said.empty()) {
+                std::fprintf(stderr, "[p4wnp1] hotspot stop before power-off: %s\n",
+                             hotspot_failure_reason(said).c_str());
+            }
+            g_message = rebooting ? "The hotspot would not stop, so no reboot."
+                                  : "The hotspot would not stop, so no shutdown.";
+            view_model.set_deploy_state(4);
+            return;
+        }
+    }
+
     g_message = rebooting ? "Rebooting. This panel is going away with it."
                           : "Shutting down. Wait for the LED before unplugging.";
     view_model.set_deploy_state(3);
     lv_refr_now(nullptr);
 
+    // Dark BEFORE the call, as the CardputerZero's own launcher does: the
+    // engine halts the CPU a quarter of a second after taking the call, and a
+    // halted device otherwise keeps its last frame lit (service/backlight.h).
+    stop_power_watch();
+    g_backlight_before = rebooting ? -1 : service::set_backlight(0);
+
     const service::ActionOutcome out = rebooting ? client.reboot() : client.shutdown();
 
     if (!out.ok) {
+        // Refused, or nothing listening: nothing is going down.
+        service::restore_backlight(g_backlight_before);
+        g_backlight_before = -1;
         g_going_down = false;
         g_message = out.error;
         view_model.set_deploy_state(4);
+        return;
     }
+    // Taken -- answered, or the line dropped as the engine went down (which
+    // used to be shown as "no service: Empty reply from server" while the
+    // device halted underneath it). Only the panel's own end confirms it.
+    // One shot: power_watch_tick deletes the timer itself, as the uninstall
+    // watch does (no repeat count, which would have LVGL delete it as well).
+    g_power_watch = lv_timer_create(power_watch_tick, kPowerGiveUpMs, &view_model);
 }
 
 SystemScreen::SystemScreen(viewmodel::BaseViewModel& view_model, app::AssetManager& assets)
