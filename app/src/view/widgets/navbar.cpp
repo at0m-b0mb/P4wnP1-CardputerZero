@@ -67,10 +67,16 @@ constexpr std::array<ShortcutSpec, 4> kLoadoutShortcuts = {{
 // S first: stopping whatever is typing into the host is THE action of this
 // page, and the bar used to omit it entirely (it was a copy of the Loadouts
 // set). Del-to-delete a stored trigger set stays in the help popup.
-constexpr std::array<ShortcutSpec, 4> kJobShortcuts = {{
+//
+// Enter is NOT on the bar, though it does apply a stored set. Applying one is
+// gated on no job running (app.cpp), and that is exactly when the operator is
+// most likely to be looking at this page -- so the bar would have advertised a
+// key that silently does nothing for as long as anything is typing. S is safe
+// to show in either state: with nothing running it still answers, truthfully,
+// that nothing is typing now. Enter and Del both stay in the help popup.
+constexpr std::array<ShortcutSpec, 3> kJobShortcuts = {{
     {"Esc", "Back"},
     {"S", "Stop all"},
-    {"Enter", "Apply"},
     {"Tab", "Next"},
 }};
 
