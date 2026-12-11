@@ -59,8 +59,9 @@ cat <<'KEYS'
     Space          toggle a USB function      (Cable)
     Enter          act on the selection       (asks first)
     Y / N          answer the question
-    X              stop everything running    (Payloads, Jobs)
+    S              stop everything running    (Payloads, Jobs)
     B              apply a loadout at boot    (Loadouts)
+    Del            delete the selection       (Loadouts, Network, Bluetooth)
     6              light / dark
     7              help for this page
     Esc            dismiss, then go back
