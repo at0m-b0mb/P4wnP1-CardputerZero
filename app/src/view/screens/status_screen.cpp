@@ -56,6 +56,8 @@ std::int64_t now_ms() {
 service::StatusSnapshot g_snapshot;
 bool g_ever_reached = false;
 bool g_last_attempt_ok = false;
+int g_misses = 0;  // unanswered polls in a row (service::record_attempt)
+constexpr int kStatusTimeoutMs = 1200;
 std::int64_t g_last_ok_ms = 0;
 
 // Labels "Address" and "Target" fit in 64 px at 12 px; 84 wasted the room a
@@ -134,17 +136,25 @@ void StatusScreen::refresh_link() {
 
 void StatusScreen::poll() {
     service::RpcClient client(api_base(), token_path());
-    client.set_timeout_ms(1200);
+    client.set_timeout_ms(service::poll_timeout_ms(g_misses, kStatusTimeoutMs));
     const service::StatusSnapshot fresh = client.fetch_status();
 
     // "Answered" means at least one of the five reads came back. A device
     // whose Wi-Fi subsystem is unavailable still counts as reachable.
     const bool answered = fresh.usb_ok || fresh.net_ok || fresh.wifi_ok || fresh.jobs_ok;
-    g_last_attempt_ok = answered;
+    // One miss is not "Lost": it is confirmed by a quick second poll first
+    // (service/freshness.h, "one slow answer is not a lost service").
+    g_last_attempt_ok = service::record_attempt(answered, g_misses);
     if (answered) {
         g_snapshot = fresh;
         g_ever_reached = true;
         g_last_ok_ms = now_ms();
+    }
+    if (poll_timer_) {
+        lv_timer_set_period(poll_timer_, service::next_poll_ms(g_misses, kStatusPollMs));
+        if (service::confirming(g_misses)) {
+            lv_timer_reset(poll_timer_);  // count the retry from now, not from this poll's start
+        }
     }
     render();
 }
@@ -154,7 +164,7 @@ void StatusScreen::build_content(lv_obj_t* content) {
     lv_subject_add_observer_obj(view_model().nav_cursor_subject(), nav_cursor_changed, content, this);
     lv_subject_add_observer_obj(view_model().dark_mode_subject(), theme_changed, content, this);
     poll();
-    poll_timer_ = lv_timer_create(poll_timer_cb, kStatusPollMs, this);
+    poll_timer_ = lv_timer_create(poll_timer_cb, service::next_poll_ms(g_misses, kStatusPollMs), this);
     link_timer_ = lv_timer_create(link_timer_cb, service::kUsbLinkPollMs, this);
 }
 

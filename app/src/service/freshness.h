@@ -51,4 +51,32 @@ Freshness assess(bool ever_reached,
 // actually succeeded.
 const char* headline(Liveness state);
 
+// --- one slow answer is not a lost service ---------------------------------
+// Reported from the device (0.9.6): Status said "Service up" for a minute
+// after boot, then "Lost the service" in red for five seconds, then up
+// again. The engine's journal shows it never went away: one poll reached it
+// three seconds late while the device was busy, past the panel's 1.2 s
+// budget, and that ONE miss turned the headline red until the next poll.
+//
+// So a miss is confirmed before it is reported. The first unanswered poll
+// keeps the headline as it was, and the panel asks again soon, with a longer
+// budget. Only a second miss in a row means Lost. A service that really
+// stops still turns red within about five seconds.
+constexpr int kMissesBeforeLost = 2;
+constexpr int kRetryAfterMissMs = 1000;   // the confirming poll comes this soon
+constexpr int kRetryTimeoutMs = 2500;     // ...and may take this long to answer
+
+// Feed one poll result. `misses` counts unanswered polls in a row and is
+// updated here. Returns what assess() should be told as last_attempt_ok:
+// false only once a miss has been confirmed.
+bool record_attempt(bool answered, int& misses);
+
+// True while a single miss is waiting for its confirming poll.
+bool confirming(int misses);
+
+// When the next poll should run, and how long it may take: soon and patient
+// while confirming, the screen's ordinary interval and budget otherwise.
+int next_poll_ms(int misses, int ordinary_ms);
+int poll_timeout_ms(int misses, int ordinary_ms);
+
 } // namespace service

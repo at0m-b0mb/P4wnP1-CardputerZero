@@ -52,6 +52,8 @@ struct Row {
 std::vector<Row> g_rows;
 bool g_ever_reached = false;
 bool g_last_attempt_ok = false;
+int g_misses = 0;  // unanswered polls in a row (service::record_attempt)
+constexpr int kJobsTimeoutMs = 1200;
 std::int64_t g_last_ok_ms = 0;
 std::string g_message;
 
@@ -202,10 +204,18 @@ void JobsScreen::state_changed(lv_observer_t* observer, lv_subject_t*) {
 
 void JobsScreen::poll() {
     service::RpcClient client(api_base(), token_path());
-    client.set_timeout_ms(1200);
+    client.set_timeout_ms(service::poll_timeout_ms(g_misses, kJobsTimeoutMs));
 
     const service::JobIds ids = client.running_job_ids();
-    g_last_attempt_ok = ids.ok;
+    // One miss is not "Lost": it is confirmed by a quick second poll first
+    // (service/freshness.h, "one slow answer is not a lost service").
+    g_last_attempt_ok = service::record_attempt(ids.ok, g_misses);
+    if (poll_timer_) {
+        lv_timer_set_period(poll_timer_, service::next_poll_ms(g_misses, kJobsPollMs));
+        if (service::confirming(g_misses)) {
+            lv_timer_reset(poll_timer_);
+        }
+    }
 
     if (ids.ok) {
         std::vector<Row> rows;
@@ -257,7 +267,7 @@ void JobsScreen::build_content(lv_obj_t* content) {
     lv_subject_add_observer_obj(view_model().dark_mode_subject(), state_changed, content, this);
 
     poll();
-    poll_timer_ = lv_timer_create(poll_timer_cb, kJobsPollMs, this);
+    poll_timer_ = lv_timer_create(poll_timer_cb, service::next_poll_ms(g_misses, kJobsPollMs), this);
 }
 
 void JobsScreen::render() {

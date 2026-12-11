@@ -55,4 +55,27 @@ const char* headline(Liveness state) {
     }
 }
 
+bool record_attempt(bool answered, int& misses) {
+    if (answered) {
+        misses = 0;
+        return true;
+    }
+    if (misses < kMissesBeforeLost) {
+        ++misses;
+    }
+    return misses < kMissesBeforeLost;
+}
+
+bool confirming(int misses) {
+    return misses > 0 && misses < kMissesBeforeLost;
+}
+
+int next_poll_ms(int misses, int ordinary_ms) {
+    return confirming(misses) ? kRetryAfterMissMs : ordinary_ms;
+}
+
+int poll_timeout_ms(int misses, int ordinary_ms) {
+    return confirming(misses) ? kRetryTimeoutMs : ordinary_ms;
+}
+
 } // namespace service

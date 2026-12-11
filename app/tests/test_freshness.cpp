@@ -90,6 +90,54 @@ int main() {
         check(f.state == Liveness::Live, "...and does not invent staleness either");
     }
 
+    std::printf("\n  one slow answer is not a lost service\n");
+    {
+        // The device report, replayed: up, then ONE poll unanswered (the
+        // engine three seconds late at boot), then answered again.
+        int misses = 0;
+        bool ok = record_attempt(true, misses);
+        check(ok && misses == 0, "an answered poll is ok, with no misses");
+
+        ok = record_attempt(false, misses);
+        Freshness f = assess(true, 95000, ok, 100000, STALE);
+        check(f.state == Liveness::Live, "one unanswered poll does not say Lost");
+        check(confirming(misses), "...it is waiting for a confirming poll");
+        check(next_poll_ms(misses, 5000) == kRetryAfterMissMs,
+              "...which runs soon, not a whole interval later");
+        check(poll_timeout_ms(misses, 1200) == kRetryTimeoutMs,
+              "...and is given longer to answer");
+
+        ok = record_attempt(true, misses);
+        f = assess(true, 101000, ok, 101000, STALE);
+        check(f.state == Liveness::Live && misses == 0,
+              "an answer to the confirming poll clears the miss");
+        check(next_poll_ms(misses, 5000) == 5000 && poll_timeout_ms(misses, 1200) == 1200,
+              "...and the ordinary interval and budget come back");
+
+        // Control: the 0.9.6 rule fed assess() the raw result, and one miss
+        // was enough to turn the headline red.
+        f = assess(true, 95000, false, 100000, STALE);
+        check(f.state == Liveness::Lost, "control: the raw result alone said Lost on one miss");
+    }
+    {
+        // A service that really stops still turns red.
+        int misses = 0;
+        record_attempt(true, misses);
+        record_attempt(false, misses);
+        const bool ok = record_attempt(false, misses);
+        const Freshness f = assess(true, 95000, ok, 100000, STALE);
+        check(f.state == Liveness::Lost, "two unanswered polls in a row say Lost");
+        check(!confirming(misses), "...no longer confirming");
+        check(next_poll_ms(misses, 5000) == 5000 && poll_timeout_ms(misses, 1200) == 1200,
+              "...so polls go back to the ordinary interval and budget");
+        record_attempt(false, misses);
+        record_attempt(false, misses);
+        check(misses == kMissesBeforeLost, "the miss count stops at the threshold");
+        check(record_attempt(true, misses) && misses == 0, "...and one answer resets it");
+        check(kRetryAfterMissMs + kRetryTimeoutMs + 1200 <= 5000,
+              "a real loss still shows within about five seconds");
+    }
+
     std::printf("\n%s\n", failures == 0 ? "ALL FRESHNESS CHECKS PASS" : "FRESHNESS FAILURES PRESENT");
     return failures == 0 ? 0 : 1;
 }
