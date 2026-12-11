@@ -2,11 +2,12 @@
 # Run one on-device scenario and bring the frames home as PNGs.
 #   SSHPASS=... tools/device-e2e/run.sh scenarios/tour.txt
 # The password is read from the environment only. P4E2E_DEVICE overrides the
-# target (default at0m@10.0.0.100).
+# target (default at0m@<device-ip>; set P4E2E_DEVICE to your device's address).
 set -uo pipefail
 cd "$(dirname "$0")"
 : "${SSHPASS:?set SSHPASS for the device account}"
-export P4E2E_DEVICE="${P4E2E_DEVICE:-at0m@10.0.0.100}"
+: "${P4E2E_DEVICE:?set P4E2E_DEVICE to user@device-ip}"
+export P4E2E_DEVICE
 scenario="${1:?scenario file}"
 name="$(basename "$scenario" .txt)"
 out="out/$name-$(date +%H%M%S)"
