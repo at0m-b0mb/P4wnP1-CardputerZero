@@ -27,6 +27,7 @@
 
 #pragma once
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,9 @@ namespace service {
 struct Listing {
     bool ok = false;
     std::vector<std::string> items;
+    // Entries left out because they were too long to be a name, or because
+    // the list was past any size a device holds (json_safe.h).
+    std::size_t dropped = 0;
 };
 
 struct JobIds {

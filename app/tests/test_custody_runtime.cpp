@@ -360,6 +360,64 @@ int main() {
         std::remove(fx.marker_path.c_str());
     }
 
+    std::printf("\n  the record is never written through a link\n");
+    {
+        // The record's directory is writable by the whole sudo group, so the
+        // name can be a link someone else planted. Writing through it would
+        // truncate their target with this user's rights.
+        FakeSystemctl sys;
+        Effects fx;
+        fx.run = sys.runner();
+        fx.marker_path = temp_marker();
+        const std::string victim = fx.marker_path + "-victim";
+        { std::FILE* f = std::fopen(victim.c_str(), "w"); std::fputs("precious\n", f); std::fclose(f); }
+        check(symlink(victim.c_str(), fx.marker_path.c_str()) == 0, "(a link is planted where the record goes)");
+
+        const Outcome out = reconcile_now(fx, /*want_armed=*/true);
+        char buf[32] = {0};
+        { std::FILE* f = std::fopen(victim.c_str(), "r"); if (f) { if (!std::fgets(buf, sizeof(buf), f)) buf[0] = 0; std::fclose(f); } }
+        check(std::string(buf) == "precious\n", "the file the link pointed at is untouched");
+        struct stat st {};
+        check(out.ok && lstat(fx.marker_path.c_str(), &st) == 0 && S_ISREG(st.st_mode),
+              "the record is written as a real file in its place");
+        check(!sys.nm_running, "...and the borrow went ahead");
+        std::remove(fx.marker_path.c_str());
+        std::remove(victim.c_str());
+    }
+    {
+        // The same with a link to a file that does not exist yet: the old
+        // code created it, at a path of the planter's choosing.
+        FakeSystemctl sys;
+        Effects fx;
+        fx.run = sys.runner();
+        fx.marker_path = temp_marker();
+        const std::string target = fx.marker_path + "-not-there";
+        check(symlink(target.c_str(), fx.marker_path.c_str()) == 0, "(a dangling link is planted)");
+        const Outcome out = reconcile_now(fx, /*want_armed=*/true);
+        check(out.ok && !exists(target), "nothing is created where the link pointed");
+        struct stat st {};
+        check(lstat(fx.marker_path.c_str(), &st) == 0 && S_ISREG(st.st_mode), "the record replaces the link");
+        const Outcome back = reconcile_now(fx, /*want_armed=*/false);
+        check(back.ok && sys.nm_running && lstat(fx.marker_path.c_str(), &st) != 0,
+              "...and is cleared again when networking is handed back");
+    }
+    {
+        // A link alone is not a record: it must not make the panel believe it
+        // owes NetworkManager back.
+        FakeSystemctl sys;
+        sys.nm_running = false;
+        Effects fx;
+        fx.run = sys.runner();
+        fx.marker_path = temp_marker();
+        const std::string victim = fx.marker_path + "-victim";
+        { std::FILE* f = std::fopen(victim.c_str(), "w"); std::fputs("x\n", f); std::fclose(f); }
+        check(symlink(victim.c_str(), fx.marker_path.c_str()) == 0, "(a link to a real file, NetworkManager down)");
+        const Outcome out = reconcile_now(fx, /*want_armed=*/false);
+        check(out.ok && !out.changed && !sys.nm_running, "a planted link does not count as a borrow we made");
+        std::remove(fx.marker_path.c_str());
+        std::remove(victim.c_str());
+    }
+
 #if defined(__linux__)
     std::printf("\n  the real runner (Linux only)\n");
     {

@@ -127,6 +127,65 @@ int main() {
         check(parse_job_label("nonsense").empty(), "neither does an unreadable one");
     }
 
+    std::printf("\n  a reply cannot make the panel do unbounded work\n");
+    {
+        // Thirteen names of 70,000 characters fit under the 1 MB response
+        // cap, and drawing them froze the panel for 39 s on a desktop.
+        const std::string longest(255, 'n');
+        const std::string too_long(256, 'n');
+        const Listing l = parse_string_array(
+            "{\"msgArray\":[\"ok\",\"" + too_long + "\",\"" + longest + "\",\"" + std::string(70000, 'B') + "\"]}");
+        check(l.ok && l.items.size() == 2, "a name too long to be one is left out of the list");
+        check(l.items.size() == 2 && l.items[1] == longest, "...the longest real name is kept whole");
+        check(l.dropped == 2, "...and what was left out is counted");
+        bool whole = true;
+        for (const auto& item : l.items) whole = whole && item.find("...") == std::string::npos;
+        check(whole, "...a name is never shortened: a cut name is a different name");
+    }
+    {
+        std::string body = "{\"msgArray\":[";
+        for (int i = 0; i < 5000; ++i) body += "\"n" + std::to_string(i) + "\",";
+        body += "\"last\"]}";
+        const Listing l = parse_string_array(body);
+        check(l.ok && l.items.size() == 1024, "a list stops at 1024 entries");
+        check(l.dropped == 5001 - 1024, "...and counts the rest");
+        check(!l.items.empty() && l.items[0] == "n0", "...keeping the first ones, in order");
+    }
+    {
+        const Listing m = parse_msg("{\"msg\":\"" + std::string(256, 'x') + "\"}");
+        check(!m.ok, "a startup name too long to show is unreadable, not 'none set'");
+        const Listing k = parse_msg("{\"msg\":\"" + std::string(255, 'x') + "\"}");
+        check(k.ok && k.items.size() == 1, "...the longest real one still reads");
+    }
+    {
+        std::string body = "{\"ids\":[";
+        for (int i = 0; i < 9000; ++i) body += std::to_string(i) + ",";
+        body += "9000]}";
+        const JobIds j = parse_job_ids(body);
+        check(j.ok && j.ids.size() == 1024, "running jobs stop at 1024 too");
+    }
+    {
+        // A million '[' cost 67 MB while it was parsed.
+        const Listing deep = parse_string_array(std::string(1000000, '['));
+        check(!deep.ok, "a reply nested a million deep is unreadable");
+        std::string nested = "{\"msgArray\":[\"kept\"],\"x\":";
+        for (int i = 0; i < 200; ++i) nested += "[";
+        for (int i = 0; i < 200; ++i) nested += "]";
+        nested += "}";
+        const Listing l = parse_string_array(nested);
+        check(l.ok && l.items.size() == 1 && l.items[0] == "kept",
+              "over-deep nesting in a field we do not read costs us nothing else");
+    }
+    {
+        // 'e' with an acute accent is two bytes; a cut must not split one.
+        std::string line = "// ";
+        for (int i = 0; i < 20; ++i) line += "\xC3\xA9";
+        const std::string label = first_meaningful_line(line, 12);
+        check(label.size() <= 12 && label.substr(label.size() - 3) == "...", "a cut label still fits and is marked");
+        const unsigned char last = static_cast<unsigned char>(label[label.size() - 4]);
+        check(last == 0xA9, "...and is cut between characters, not inside one");
+    }
+
     std::printf("\n%s\n", failures == 0 ? "ALL CATALOG CHECKS PASS" : "CATALOG FAILURES PRESENT");
     return failures == 0 ? 0 : 1;
 }

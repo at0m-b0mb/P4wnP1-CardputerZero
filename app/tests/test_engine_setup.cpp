@@ -86,6 +86,29 @@ int main() {
     const auto st = dependency_status({"hostapd", "dnsmasq-base", "iw"});
     expect(st.size() == 3 && !st[0].second && st[1].second && !st[2].second, "faked missing list");
 
+    // Numbers out of text we did not write never overflow: atoi leaves an
+    // out-of-range value undefined.
+    expect(parse_line("P4 dl 99999999999999999999999999 x").percent == 100, "an absurd percentage is 100");
+    expect(parse_line("P4 pm pkg 18446744073709551616 y").percent == 100, "...for a package too");
+    expect(parse_line("P4 dl abc").percent == -1, "no number is no progress, not zero");
+    expect(parse_line("P4 dl -5 x").percent == -1, "a negative one is no progress either");
+    expect(parse_manifest("version=1\nsha256=" + std::string(64, 'a') + "\nsize_kb=99999999999999999999999\n").size_kb == 100000000L,
+           "an absurd size stops at the limit");
+    expect(parse_manifest("version=1\nsha256=" + std::string(64, 'a') + "\nsize_kb=-4\n").size_kb == 0, "a negative size is zero");
+    expect(compare_versions("99999999999999999999999999:1.0-1", "1:1.0-1") > 0, "an absurd epoch still compares, as the larger");
+
+    // Three megabytes of failure text froze the card for 90 s.
+    {
+        const Event big = parse_line("P4 fail apt " + std::string(3000000, 'X'));
+        expect(big.kind == Event::Kind::Fail && big.word == "apt" && big.text.size() <= 256, "a failure's text is cut to what a screen shows");
+        const Event word = parse_line("P4 pm " + std::string(3000000, 'Y'));
+        expect(word.kind == Event::Kind::Package && word.word.size() <= 96, "a package name is cut too");
+        std::string many = "P4 missing";
+        for (int i = 0; i < 500; ++i) many += " p" + std::to_string(i);
+        expect(parse_line(many).list.size() <= 64, "a list of missing packages stops at 64");
+        expect(explain_failure("apt", big.text).advice.size() <= 260, "...so the advice drawn from it is short");
+    }
+
     std::printf("\n%s\n", failures ? "FAILURES" : "all passed");
     return failures ? 1 : 0;
 }

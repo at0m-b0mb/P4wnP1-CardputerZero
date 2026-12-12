@@ -75,6 +75,10 @@ clang++ -std=c++17 -Wall -Wextra \
 run "wifi qr payload" "$OUT/qr"
 
 clang++ -std=c++17 -Wall -Wextra \
+  src/service/child_proc.cpp tests/test_child_proc.cpp -o "$OUT/childproc"
+run "installer child process" "$OUT/childproc"
+
+clang++ -std=c++17 -Wall -Wextra \
   src/app/application_config.cpp tests/test_application_config.cpp -o "$OUT/appcfg"
 run "application config" "$OUT/appcfg"
 

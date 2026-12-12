@@ -5,6 +5,7 @@
  */
 
 #include "catalog.h"
+#include "json_safe.h"
 
 #include <nlohmann/json.hpp>
 
@@ -32,7 +33,7 @@ std::string trim(const std::string& s, const char* lead, const char* tail) {
 
 Listing parse_string_array(const std::string& json) {
     Listing out;
-    const nlohmann::json doc = nlohmann::json::parse(json, nullptr, false);
+    const nlohmann::json doc = parse_reply(json);
     if (doc.is_discarded() || !doc.is_object()) {
         return out;
     }
@@ -52,9 +53,18 @@ Listing parse_string_array(const std::string& json) {
         return out;
     }
     for (const auto& entry : *arr) {
-        if (entry.is_string()) {
-            out.items.push_back(entry.get<std::string>());
+        if (!entry.is_string()) {
+            continue;
         }
+        // A name too long to be one is left out, never shortened: it is sent
+        // back to the engine as the thing to deploy or delete, and a cut name
+        // is a different name. See json_safe.h for why there is a limit.
+        const auto& name = entry.get_ref<const std::string&>();
+        if (name.size() > kMaxNameBytes || out.items.size() >= kMaxListItems) {
+            ++out.dropped;
+            continue;
+        }
+        out.items.push_back(name);
     }
     out.ok = true;
     return out;
@@ -62,7 +72,7 @@ Listing parse_string_array(const std::string& json) {
 
 Listing parse_msg(const std::string& json) {
     Listing out;
-    const nlohmann::json doc = nlohmann::json::parse(json, nullptr, false);
+    const nlohmann::json doc = parse_reply(json);
     if (doc.is_discarded() || !doc.is_object()) {
         return out;
     }
@@ -76,6 +86,10 @@ Listing parse_msg(const std::string& json) {
         return out;
     }
     const std::string value = msg->get<std::string>();
+    if (value.size() > kMaxNameBytes) {
+        // Not "nothing is set": something is, and it cannot be shown.
+        return out;
+    }
     out.ok = true;
     if (!value.empty()) {
         out.items.push_back(value);
@@ -85,7 +99,7 @@ Listing parse_msg(const std::string& json) {
 
 JobIds parse_job_ids(const std::string& json) {
     JobIds out;
-    const nlohmann::json doc = nlohmann::json::parse(json, nullptr, false);
+    const nlohmann::json doc = parse_reply(json);
     if (doc.is_discarded() || !doc.is_object()) {
         return out;
     }
@@ -99,7 +113,7 @@ JobIds parse_job_ids(const std::string& json) {
         return out;
     }
     for (const auto& entry : *ids) {
-        if (entry.is_number_integer()) {
+        if (entry.is_number_integer() && out.ids.size() < kMaxListItems) {
             out.ids.push_back(entry.get<int>());
         }
     }
@@ -124,7 +138,7 @@ std::string first_meaningful_line(const std::string& source, std::size_t max_cha
                 // ASCII dots, not U+2026. The bundled face has no ellipsis
                 // glyph and draws a tofu box, which is how the em dash got
                 // caught in this codebase already.
-                return line.substr(0, max_chars - 3) + "...";
+                return clip_text(line, max_chars);
             }
             return line;
         }
@@ -137,7 +151,7 @@ std::string first_meaningful_line(const std::string& source, std::size_t max_cha
 }
 
 std::string parse_job_label(const std::string& json, std::size_t max_chars) {
-    const nlohmann::json doc = nlohmann::json::parse(json, nullptr, false);
+    const nlohmann::json doc = parse_reply(json);
     if (doc.is_discarded() || !doc.is_object()) {
         return {};
     }
@@ -149,7 +163,7 @@ std::string parse_job_label(const std::string& json, std::size_t max_chars) {
 }
 
 std::string parse_job_source(const std::string& json) {
-    const nlohmann::json doc = nlohmann::json::parse(json, nullptr, false);
+    const nlohmann::json doc = parse_reply(json);
     if (doc.is_discarded() || !doc.is_object()) {
         return {};
     }

@@ -128,6 +128,13 @@ bool write_png(const std::filesystem::path& path,
         return false;
     }
 
+    // Everything with a destructor is made BEFORE setjmp: libpng reports an
+    // error by longjmp, and jumping back over a live std::vector skips its
+    // destructor, which C++ leaves undefined.
+    const auto width = static_cast<png_uint_32>(snapshot->header.w);
+    const auto height = static_cast<png_uint_32>(snapshot->header.h);
+    std::vector<uint8_t> row(static_cast<std::size_t>(width) * 4U);
+
     if (setjmp(png_jmpbuf(png))) {
         png_destroy_write_struct(&png, &info);
         std::fclose(file);
@@ -135,8 +142,6 @@ bool write_png(const std::filesystem::path& path,
         return false;
     }
 
-    const auto width = static_cast<png_uint_32>(snapshot->header.w);
-    const auto height = static_cast<png_uint_32>(snapshot->header.h);
     png_init_io(png, file);
     png_set_IHDR(png,
                  info,
@@ -149,7 +154,6 @@ bool write_png(const std::filesystem::path& path,
                  PNG_FILTER_TYPE_DEFAULT);
     png_write_info(png, info);
 
-    std::vector<uint8_t> row(static_cast<std::size_t>(width) * 4U);
     const auto* source = static_cast<const uint8_t*>(snapshot->data);
     for (png_uint_32 y = 0; y < height; ++y) {
         const auto* source_row = source + static_cast<std::size_t>(y) * snapshot->header.stride;
@@ -313,6 +317,9 @@ bool encode_png_rgb(const std::vector<uint8_t>& rgb, uint32_t width, uint32_t he
         return false;
     }
     out.clear();
+    // Room for the whole image up front. png_append runs inside libpng, which
+    // is C: an allocation failing there would throw through it.
+    out.reserve(rgb.size() + rgb.size() / 8 + 4096);
     if (setjmp(png_jmpbuf(png))) {
         png_destroy_write_struct(&png, &info);
         out.clear();

@@ -94,6 +94,33 @@ refuse_deploy = [None] # set to a message to make the next deploy fail
 refuse_next = {}       # method -> message, to make one call fail
 drop_next = set()      # methods whose next call is read and then hung up on,
                        # as the engine does when it takes Shutdown or Reboot
+hostile_next = set()   # methods whose next answer is the right shape with
+                       # contents no engine would send (see HOSTILE)
+header_names = []      # the header names of the last RPC call
+
+# What a broken engine, or whatever else is listening on its port, could put
+# in a well-formed answer. The panel has to come out of each with something it
+# can draw and nothing it would send back to act on.
+HOSTILE = {
+    "ListStoredHIDScripts": {"msgArray": [
+        "good.js", "../../../../etc/cron.d/evil.js", "/etc/passwd", "dir/inner.js",
+        "N" * 256, "L" * 70000, 7, None, "also-good.js",
+    ]},
+    "ListStoredMasterTemplate": {"msgArray": ["kept", "B" * 70000, "C" * 256, "D" * 255]},
+    "GetStartupMasterTemplate": {"msg": "S" * 70000},
+    "GetWiFiState": {
+        "mode": "M" * 70000, "ssid": "S" * 70000, "channel": 6,
+        "currentSettings": {"ap_BSS": {"SSID": "A" * 33, "PSK": "P" * 65}},
+    },
+    "GetBluetoothControllerInformation": {
+        "address": "uCfr/xI0" * 5000, "is_available": True, "name": "N" * 70000,
+    },
+    "GetDeployedGadgetSetting": dict(
+        {"use_" + "K" * 70000: True, "ums_settings": {"file": "F" * 70000, "cdrom": False}},
+        **{"use_X%d" % i: True for i in range(500)}),
+    "GetDeployedTriggerActionSet": {"Name": "T" * 70000, "TriggerActions": []},
+    "DeployStoredMasterTemplate": {"error": "E" * 70000},
+}
 
 # What each running job's source looks like. The service has no RPC saying
 # which FILE a job came from, so a label can only come from the source text --
@@ -138,6 +165,11 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path.startswith("/__drop_method/"):
             drop_next.add(self.path[len("/__drop_method/"):])
             self._send(200, {"ok": True})
+        elif self.path.startswith("/__hostile_method/"):
+            hostile_next.add(self.path[len("/__hostile_method/"):])
+            self._send(200, {"ok": True})
+        elif self.path == "/__header_names":
+            self._send(200, {"names": header_names})
         elif self.path.startswith("/__refuse_method/"):
             rest = self.path[len("/__refuse_method/"):]
             method, _, message = rest.partition("/")
@@ -155,6 +187,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(400, {"error": "expected /api/v1/rpc/<MethodName>"})
             return
 
+        header_names[:] = [name.lower() for name in self.headers.keys()]
         auth = self.headers.get("Authorization", "")
         if auth != f"Bearer {TOKEN}":
             self._send(401, {"error": "unauthorized"})
@@ -167,6 +200,12 @@ class Handler(BaseHTTPRequestHandler):
 
         if method in refuse_next:
             self._send(400, {"error": refuse_next.pop(method)})
+            return
+
+        if method in hostile_next and method in HOSTILE:
+            hostile_next.discard(method)
+            reply = HOSTILE[method]
+            self._send(400 if "error" in reply else 200, reply)
             return
 
         if method in drop_next:

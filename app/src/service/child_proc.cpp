@@ -5,6 +5,7 @@
  */
 #include "child_proc.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <csignal>
 #include <cstring>
@@ -16,6 +17,12 @@ namespace service {
 namespace {
 
 constexpr size_t kMaxCaptured = 256 * 1024;   // a long apt log must not eat the board's RAM
+// One line of output still waiting for its newline. Nothing the helper prints
+// is near this; without a limit a stream with no newline in it grew the
+// buffer until the board ran out of memory.
+constexpr size_t kMaxPendingLine = 8 * 1024;
+// What one poll() reads from one pipe before it returns to the caller.
+constexpr size_t kMaxReadPerPoll = 64 * 1024;
 
 // A pipe whose ends do not leak into other children: without O_CLOEXEC every
 // later fork (dpkg-query, the hotspot helpers) inherited the installer's pipes.
@@ -154,18 +161,68 @@ bool Proc::start(const std::vector<std::string>& argv, std::string* secret, std:
     return true;
 }
 
+// Hand over every complete line in buf, and keep what is left for the next
+// read. A line is at most kMaxPendingLine: a longer one is handed over cut,
+// once, and the rest of it is thrown away up to its newline, however many
+// reads that takes.
+void Proc::split_lines(std::string& buf, const std::function<void(const std::string&)>& on_line) {
+    size_t start = 0;
+    for (;;) {
+        const size_t nl = buf.find('\n', start);
+        if (nl == std::string::npos) {
+            break;
+        }
+        if (out_skipping_) {
+            out_skipping_ = false;   // the tail of a line already handed over
+        } else {
+            std::string line = buf.substr(start, std::min(nl - start, kMaxPendingLine));
+            if (!line.empty() && line.back() == '\r') {
+                line.pop_back();
+            }
+            on_line(line);
+        }
+        start = nl + 1;
+    }
+    buf.erase(0, start);
+    if (out_skipping_) {
+        buf.clear();
+    } else if (buf.size() > kMaxPendingLine) {
+        on_line(buf.substr(0, kMaxPendingLine));
+        buf.clear();
+        out_skipping_ = true;
+    }
+}
+
 void Proc::drain(int& fd, std::string& buf, bool is_stdout,
                  const std::function<void(const std::string&)>& on_line) {
     if (fd < 0) {
         return;
     }
     char chunk[4096];
+    // poll() is called from the screen's own timer, so it has to come back.
+    // Reading until the pipe is empty does not, when the child writes as fast
+    // as this reads: the loop never sees an empty pipe and the screen never
+    // draws again. So one call takes a fixed amount and leaves the rest for
+    // the next; a child that is that far ahead simply waits on a full pipe.
+    size_t budget = kMaxReadPerPoll;
     for (;;) {
-        const ssize_t n = ::read(fd, chunk, sizeof(chunk));
+        if (budget == 0) {
+            break;
+        }
+        const ssize_t n = ::read(fd, chunk, std::min(sizeof(chunk), budget));
         if (n > 0) {
+            budget -= static_cast<size_t>(n);
             buf.append(chunk, static_cast<size_t>(n));
-            if (is_stdout && all_out_.size() < kMaxCaptured) {
-                all_out_.append(chunk, static_cast<size_t>(n));
+            // Bounded after every read, not once at the end: a child that
+            // writes faster than this loop reads would otherwise grow the
+            // buffer for as long as it kept writing.
+            if (is_stdout) {
+                if (all_out_.size() < kMaxCaptured) {
+                    all_out_.append(chunk, static_cast<size_t>(n));
+                }
+                split_lines(buf, on_line);
+            } else if (buf.size() > 32 * 1024) {
+                buf.erase(0, buf.size() - 16 * 1024);
             }
             continue;
         }
@@ -182,22 +239,10 @@ void Proc::drain(int& fd, std::string& buf, bool is_stdout,
         }
         return;
     }
-    size_t start = 0;
-    for (;;) {
-        const size_t nl = buf.find('\n', start);
-        if (nl == std::string::npos) {
-            break;
-        }
-        std::string line = buf.substr(start, nl - start);
-        if (!line.empty() && line.back() == '\r') {
-            line.pop_back();
-        }
-        on_line(line);
-        start = nl + 1;
-    }
-    buf.erase(0, start);
     if (fd < 0 && !buf.empty()) {
-        on_line(buf);   // a last line without a newline
+        if (!out_skipping_) {
+            on_line(buf);   // a last line without a newline
+        }
         buf.clear();
     }
 }

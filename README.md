@@ -10,7 +10,7 @@
   <a href="LICENSE"><img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0--only-8A6A1F"></a>
   <img alt="Target" src="https://img.shields.io/badge/target-CardputerZero%20%C2%B7%20aarch64-1A1713">
   <img alt="Package" src="https://img.shields.io/badge/package-p4wnp1--panel.deb-1A1713">
-  <img alt="Tests" src="https://img.shields.io/badge/host%20suites-15%20passing-2E6F4E">
+  <img alt="Tests" src="https://img.shields.io/badge/host%20suites-20%20passing-2E6F4E">
   <img alt="Hardware" src="https://img.shields.io/badge/on%20device-verified%20%C2%B7%20USB%20enumerates-8A6A1F">
 </p>
 
@@ -283,9 +283,10 @@ what cannot.
 ## Building
 
 ```bash
-./run-tests.sh      # fifteen host suites, none needing hardware
+./run-tests.sh      # twenty host suites, none needing hardware
 ./build-deb.sh      # the arm64 .deb, built natively in a Debian container
 ./test-install.sh   # install it, inspect it, remove it, purge it
+./test-hostile.sh   # the panel, under sanitizers, against an engine that misbehaves
 ```
 
 | suite | what it pins |
@@ -305,6 +306,16 @@ what cannot.
 | `test_qr_payload` | WPA QR format correctness for Wi-Fi join codes |
 | `test_script_names` | that payload paths are joined correctly for the engine |
 | `test_usb_link` | USB link state detection from gadget sysfs |
+| `test_child_proc` | that the sudo password is wiped once handed over, and that the installer's helper cannot flood the panel |
+
+**The panel treats what it reads as hostile.** The engine answers on an unprivileged loopback
+port, so whatever holds that port is what the panel is talking to. Every reply is therefore
+bounded before it reaches a screen: text to 256 bytes, lists to 1024 entries, nesting to 24
+levels, names to what a file name can be. `./test-hostile.sh` builds the whole panel with
+AddressSanitizer and UBSan and walks its pages with random keys while a stand-in engine sends
+wrong types, megabyte strings and broken transport; it does the same to the mirror socket and
+to the installer's helper. A pass means no memory error, crash or hang on the inputs tried. It
+is a test, not a proof.
 
 The simulator runs on macOS and Linux:
 

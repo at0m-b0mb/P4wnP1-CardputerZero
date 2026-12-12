@@ -14,6 +14,11 @@
 #include <fstream>
 #include <sys/stat.h>
 
+#if defined(__APPLE__)
+#include <fcntl.h>
+#include <unistd.h>
+#endif
+
 #if defined(__linux__)
 #include <csignal>
 #include <cstdint>
@@ -240,9 +245,12 @@ CommandResult run_unsupported(const std::vector<std::string>& argv) {
 }
 #endif
 
+// Our record is a plain file. A link or anything else at that name is not a
+// record we wrote (see write_marker), so it does not count as one: following
+// it would let a link to any existing file say "networking is borrowed".
 bool marker_exists(const std::string& path) {
     struct stat st {};
-    return !path.empty() && stat(path.c_str(), &st) == 0;
+    return !path.empty() && lstat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
 }
 
 // Best effort mkdir -p for the marker's directory. /run/<something> usually
@@ -258,6 +266,37 @@ void ensure_parent(const std::string& path) {
         return;
     }
     mkdir(dir.c_str(), 0755);
+}
+
+// The record lives in /run/p4wnp1-panel, which every member of the sudo group
+// may write. So the name can already be there as a link someone else made,
+// and opening it the ordinary way would truncate whatever the link points at
+// with this user's rights. O_NOFOLLOW refuses a link; the unlink first clears
+// a stale one, and a record that is already ours is simply rewritten.
+bool write_marker(const std::string& path) {
+    static const char kNote[] = "networkmanager stopped by the P4wnP1 panel\n";
+#if defined(__linux__) || defined(__APPLE__)
+    struct stat st {};
+    if (lstat(path.c_str(), &st) == 0 && !S_ISREG(st.st_mode)) {
+        unlink(path.c_str());
+    }
+    const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0644);
+    if (fd < 0) {
+        return false;
+    }
+    const bool ok = write(fd, kNote, sizeof(kNote) - 1) == static_cast<ssize_t>(sizeof(kNote) - 1);
+    const int saved = errno;
+    close(fd);
+    errno = saved;
+    return ok;
+#else
+    std::ofstream f(path, std::ios::trunc);
+    if (!f) {
+        return false;
+    }
+    f << kNote;
+    return static_cast<bool>(f);
+#endif
 }
 
 } // namespace
@@ -324,8 +363,7 @@ Outcome apply(const Effects& fx, const Plan& plan) {
         switch (step) {
             case Step::WriteMarker: {
                 ensure_parent(fx.marker_path);
-                std::ofstream f(fx.marker_path, std::ios::trunc);
-                if (!f) {
+                if (!write_marker(fx.marker_path)) {
                     out.ok = false;
                     out.error = "could not record the borrow at " + fx.marker_path;
                     // Writing the marker is the step that makes stopping safe,
@@ -335,7 +373,6 @@ Outcome apply(const Effects& fx, const Plan& plan) {
                     out.failed_step = step;
                     return out;
                 }
-                f << "networkmanager stopped by the P4wnP1 panel\n";
                 out.changed = true;
                 out.did.push_back(step_name(step));
                 break;

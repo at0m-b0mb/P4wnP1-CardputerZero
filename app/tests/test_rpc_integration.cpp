@@ -416,6 +416,94 @@ int main(int argc, char** argv) {
         check(!snap.wifi_ok, "a dropped read is still a failed read");
     }
 
+    std::printf("\n  a hostile answer is bounded before it reaches a screen\n");
+    const auto arm_hostile = [&](const char* method) {
+        const std::string cmd = "curl -s -o /dev/null '" + base + "/__hostile_method/" + method + "'";
+        return std::system(cmd.c_str()) == 0;
+    };
+    {
+        // Whatever answers on the engine's port can send names; a name is
+        // also what the panel sends back as the script to RUN.
+        service::RpcClient client(base, good);
+        check(arm_hostile("ListStoredHIDScripts"), "(hostile payload names armed)");
+        const std::vector<std::string> names = client.list_payloads();
+        check(names.size() == 2 && names[0] == "good.js" && names[1] == "also-good.js",
+              "only names that can be a stored script are listed");
+        bool no_path = true;
+        for (const auto& n : names) no_path = no_path && n.find('/') == std::string::npos && n.size() <= 255;
+        check(no_path, "...none with a path in it, none longer than a file name");
+    }
+    {
+        service::RpcClient client(base, good);
+        check(arm_hostile("ListStoredMasterTemplate"), "(hostile loadout names armed)");
+        const service::Listing l = client.list_loadouts();
+        check(l.ok && l.items.size() == 2 && l.items[0] == "kept" && l.items[1].size() == 255,
+              "over-long loadout names are left out, the rest kept whole");
+        check(arm_hostile("GetStartupMasterTemplate"), "(hostile startup name armed)");
+        check(!client.startup_loadout().ok, "an over-long startup name is unreadable, not 'none'");
+    }
+    {
+        service::RpcClient client(base, good);
+        check(arm_hostile("GetWiFiState"), "(hostile Wi-Fi state armed)");
+        const service::RpcClient::WifiInfo w = client.fetch_wifi_info();
+        check(w.ok && w.current_mode.size() <= 32 && w.current_ssid.size() <= 64,
+              "the live mode and SSID are cut to what a screen can show");
+        check(w.ap_ssid.empty() && w.ap_psk.empty(),
+              "an SSID or key too long to be one is not offered as the join QR");
+    }
+    {
+        service::RpcClient client(base, good);
+        check(arm_hostile("GetBluetoothControllerInformation"), "(hostile Bluetooth info armed)");
+        const service::RpcClient::BluetoothInfo b = client.fetch_bluetooth_info();
+        check(b.ok && b.name.size() <= 256 && b.address_hex.size() <= 32,
+              "a Bluetooth name and address are cut too");
+    }
+    {
+        service::RpcClient client(base, good);
+        check(arm_hostile("GetDeployedGadgetSetting"), "(hostile gadget setting armed)");
+        std::vector<std::string> on;
+        check(client.deployed_functions(on) && on.size() <= 64, "at most 64 functions are read as on");
+        bool short_keys = true;
+        for (const auto& k : on) short_keys = short_keys && k.size() <= 64;
+        check(short_keys, "...and none with a key longer than a real one");
+        check(arm_hostile("GetDeployedGadgetSetting"), "(armed again)");
+        service::UmsDisk disk;
+        check(client.deployed_ums(disk) && disk.file.empty(), "an image name too long to be one is not carried");
+    }
+    {
+        service::RpcClient client(base, good);
+        check(arm_hostile("GetDeployedTriggerActionSet"), "(hostile trigger set armed)");
+        const service::RpcClient::DeployedTAS tas = client.fetch_deployed_trigger_action_set();
+        check(tas.ok && tas.name.empty(), "a trigger-set name too long to be one is not shown as one");
+    }
+    {
+        service::RpcClient client(base, good);
+        check(arm_hostile("DeployStoredMasterTemplate"), "(a 70,000-character refusal armed)");
+        const service::ActionOutcome out = client.deploy_loadout("kept");
+        check(!out.ok && out.error.size() <= 256 && out.error.size() > 3 &&
+                  out.error.substr(out.error.size() - 3) == "...",
+              "a refusal's words are cut, and marked as cut");
+    }
+    {
+        // The token file's contents go into a request header. A line break in
+        // it would start a second header of the file's choosing.
+        const std::string split = good + ".split";
+        { std::FILE* f = std::fopen(split.c_str(), "w"); std::fputs("abc\r\nX-Planted: 1", f); std::fclose(f); }
+        service::RpcClient client(base, split);
+        check(!client.reachable(), "a token with a line break in it is not used");
+        const std::string cmd = "curl -s '" + base + "/__header_names' | grep -qi 'x-planted'";
+        check(std::system(cmd.c_str()) != 0, "...and nothing it carried became a header");
+        std::remove(split.c_str());
+
+        const std::string huge = good + ".huge";
+        { std::FILE* f = std::fopen(huge.c_str(), "w"); for (int i = 0; i < 100000; ++i) std::fputc('t', f); std::fclose(f); }
+        service::RpcClient big(base, huge);
+        check(!big.reachable(), "a token file far too long to be a token is not used");
+        const std::string seen = "curl -s '" + base + "/__header_names' | grep -qi 'authorization'";
+        check(std::system(seen.c_str()) != 0, "...and is not sent");
+        std::remove(huge.c_str());
+    }
+
     std::printf("\n%s\n", failures == 0 ? "ALL RPC CHECKS PASS" : "RPC FAILURES PRESENT");
     return failures == 0 ? 0 : 1;
 }

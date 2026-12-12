@@ -9,6 +9,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <array>
 #include <utility>
 
@@ -32,7 +33,7 @@ constexpr std::array<std::pair<const char*, const char*>, 7> kUsbToggles = {{
 
 // A reply we cannot read is "did not answer", never "answered with nothing".
 json parse_or_null(const std::string& text) {
-    return json::parse(text, nullptr, false);
+    return parse_reply(text);
 }
 
 } // namespace
@@ -145,7 +146,7 @@ bool parse_running_jobs(const std::string& text, StatusSnapshot& out) {
         out.jobs_running = 0;
         return true;
     }
-    out.jobs_running = static_cast<int>(ids->size());
+    out.jobs_running = static_cast<int>(std::min<std::size_t>(ids->size(), kMaxListItems));
     out.jobs_ok = true;
     return true;
 }

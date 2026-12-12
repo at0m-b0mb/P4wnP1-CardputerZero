@@ -5,6 +5,7 @@
  */
 
 #include "engine_setup.h"
+#include "text_bounds.h"
 
 #include "asset_manager.h"
 #include "base_viewmodel.h"
@@ -498,7 +499,7 @@ void EngineSetup::finish_run() {
         std::string err = proc_.stderr_text();
         while (!err.empty() && (err.back() == '\n' || err.back() == ' ')) err.pop_back();
         const auto nl = err.rfind('\n');
-        fail_text_ = nl == std::string::npos ? err : err.substr(nl + 1);
+        fail_text_ = clip_text(nl == std::string::npos ? err : err.substr(nl + 1));
     }
     go(Page::Failed);
 }

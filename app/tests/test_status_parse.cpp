@@ -145,6 +145,31 @@ int main() {
         check(carries_network(s3), "...CDC ECM's label counts too");
     }
 
+    std::printf("\n  text for the screen is bounded\n");
+    {
+        StatusSnapshot s;
+        const std::string huge(70000, 'S');
+        check(parse_wifi_state("{\"mode\":\"" + huge + "\",\"ssid\":\"" + huge + "\"}", s),
+              "a Wi-Fi state with enormous fields still reads");
+        check(s.wifi.size() <= 2 * 256 + 1, "...and what it gives the screen is short");
+        check(s.wifi.find("...") != std::string::npos, "...marked as cut");
+
+        check(parse_ethernet_interfaces(
+                  "{\"list\":[{\"name\":\"" + huge + "\",\"ipAddress4\":\"" + huge + "\",\"mode\":\"" + huge + "\"}]}", s),
+              "so does an interface list");
+        check(s.interfaces.size() == 1 && s.interfaces[0].name.size() <= 256 &&
+                  s.interfaces[0].ip.size() <= 256 && s.interfaces[0].mode.size() <= 256,
+              "...every field of it short");
+    }
+    {
+        StatusSnapshot s;
+        check(!parse_gadget_settings(std::string(1000000, '['), s), "a reply nested a million deep is unreadable");
+        std::string body = "{\"ids\":[";
+        for (int i = 0; i < 300000; ++i) body += "1,";
+        body += "1]}";
+        check(parse_running_jobs(body, s) && s.jobs_running == 1024, "a job count stops where the Jobs page does");
+    }
+
     std::printf("\n%s\n", failures == 0 ? "ALL PARSE CHECKS PASS" : "PARSE FAILURES PRESENT");
     return failures == 0 ? 0 : 1;
 }

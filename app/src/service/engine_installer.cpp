@@ -6,11 +6,13 @@
 
 #include "engine_installer.h"
 #include "dev_env.h"
+#include "text_bounds.h"
 
 #include <fcntl.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cstdlib>
 #include <cstring>
@@ -27,12 +29,28 @@ constexpr const char* kHelper = "/usr/lib/p4wnp1_panel/install-engine";
 // session can change would receive the password.
 constexpr const char* kSudo = "/usr/bin/sudo";
 constexpr const char* kDpkgQuery = "/usr/bin/dpkg-query";
+constexpr std::size_t kMaxHelperLine = 2048;
 
 std::string trim(std::string s) {
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
     size_t i = 0;
     while (i < s.size() && std::isspace(static_cast<unsigned char>(s[i]))) ++i;
     return s.substr(i);
+}
+
+// A small non-negative number out of text we did not write: a percentage from
+// apt, a size from the manifest. atoi/atol leave an out-of-range value
+// undefined; this stops at the limit instead. -1 when there is no number.
+long bounded_number(const std::string& s, long limit) {
+    std::size_t i = 0;
+    while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) ++i;
+    if (i >= s.size() || !std::isdigit(static_cast<unsigned char>(s[i]))) return -1;
+    long v = 0;
+    for (; i < s.size() && std::isdigit(static_cast<unsigned char>(s[i])); ++i) {
+        v = v * 10 + (s[i] - '0');
+        if (v > limit) return limit;
+    }
+    return v;
 }
 
 std::vector<std::string> split_ws(const std::string& s) {
@@ -133,7 +151,7 @@ Parts split_version(const std::string& v) {
     std::string rest = v;
     const auto colon = rest.find(':');
     if (colon != std::string::npos) {
-        p.epoch = std::atol(rest.substr(0, colon).c_str());
+        p.epoch = std::max(0L, bounded_number(rest.substr(0, colon), 1000000L));
         rest = rest.substr(colon + 1);
     }
     const auto dash = rest.rfind('-');
@@ -159,7 +177,7 @@ Bundle parse_manifest(const std::string& text) {
         if (key == "package" && !value.empty()) b.package = value;
         else if (key == "version") b.version = value;
         else if (key == "sha256") b.sha256 = value;
-        else if (key == "size_kb") b.size_kb = std::atol(value.c_str());
+        else if (key == "size_kb") b.size_kb = std::max(0L, bounded_number(value, 100000000L));
         else if (key == "depends") b.depends = split_ws(value);
     }
     b.present = !b.version.empty() && b.sha256.size() == 64;
@@ -262,7 +280,10 @@ std::vector<std::string> install_command() {
 
 Event parse_line(const std::string& raw) {
     Event e;
-    const std::string line = trim(raw);
+    // The helper is ours and runs as root, but what it relays is apt's text.
+    // A line longer than any it prints is cut before anything is made of it:
+    // three megabytes of failure text froze the card for 90 s.
+    const std::string line = trim(raw.size() > kMaxHelperLine ? raw.substr(0, kMaxHelperLine) : raw);
     if (line.compare(0, 3, "P4 ") != 0) return e;
     std::istringstream in(line.substr(3));
     std::string kind;
@@ -287,13 +308,13 @@ Event parse_line(const std::string& raw) {
         e.word = first_word(tail);
     } else if (kind == "dl") {
         e.kind = Event::Kind::Download;
-        e.percent = std::atoi(first_word(tail).c_str());
+        e.percent = static_cast<int>(bounded_number(first_word(tail), 100));
         e.text = tail;
     } else if (kind == "pm") {
         e.kind = Event::Kind::Package;
         e.word = first_word(tail);
         rest = tail;
-        e.percent = std::atoi(first_word(tail).c_str());
+        e.percent = static_cast<int>(bounded_number(first_word(tail), 100));
         e.text = tail;
     } else if (kind == "done") {
         e.kind = Event::Kind::Done;
@@ -307,6 +328,10 @@ Event parse_line(const std::string& raw) {
         e.text = tail;
     }
     if (e.percent > 100) e.percent = 100;
+    e.word = clip_text(e.word, 96);
+    e.text = clip_text(e.text);
+    if (e.list.size() > 64) e.list.resize(64);
+    for (auto& item : e.list) item = clip_text(item, 96);
     return e;
 }
 

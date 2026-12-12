@@ -47,12 +47,14 @@ public:
 private:
     void drain(int& fd, std::string& buf, bool is_stdout,
                const std::function<void(const std::string&)>& on_line);
+    void split_lines(std::string& buf, const std::function<void(const std::string&)>& on_line);
     void reap(bool block);
 
     pid_t pid_ = -1;
     int out_ = -1;
     int err_fd_ = -1;
     std::string out_buf_;
+    bool out_skipping_ = false;   // inside a line already cut for its length
     std::string all_out_;
     std::string err_;
     bool finished_ = false;

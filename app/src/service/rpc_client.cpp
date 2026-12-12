@@ -26,6 +26,9 @@ namespace {
 // stream until the board ran out of memory. Returning short aborts the call.
 constexpr std::size_t kMaxResponseBytes = 1024 * 1024;
 
+// The engine's tokens are 64 hex characters.
+constexpr std::size_t kMaxTokenBytes = 512;
+
 std::size_t collect(void* data, std::size_t size, std::size_t count, void* user) {
     auto* out = static_cast<std::string*>(user);
     const std::size_t total = size * count;
@@ -108,9 +111,22 @@ std::string RpcClient::bearer_token() {
         // be running yet, and the call that follows will say so properly.
         return {};
     }
-    std::ostringstream buffer;
-    buffer << file.rdbuf();
-    token_ = trimmed(buffer.str());
+    // A token is one short line. Read no more than that: the path can be
+    // pointed at anything (a FIFO, /dev/zero), and whatever is in the file
+    // goes into a request header, where a line break would start a second
+    // header of the file's choosing.
+    char buffer[kMaxTokenBytes + 1];
+    file.read(buffer, sizeof(buffer));
+    const std::string text = trimmed(std::string(buffer, static_cast<std::size_t>(file.gcount())));
+    if (text.size() > kMaxTokenBytes) {
+        return {};
+    }
+    for (const unsigned char c : text) {
+        if (c < 0x20 || c == 0x7f) {
+            return {};
+        }
+    }
+    token_ = text;
     return token_;
 }
 
@@ -191,7 +207,7 @@ DeployOutcome RpcClient::deploy_gadget(const std::vector<std::string>& enabled_k
         return outcome;
     }
 
-    nlohmann::json gs = nlohmann::json::parse(current.body, nullptr, false);
+    nlohmann::json gs = parse_reply(current.body);
     if (gs.is_discarded() || !gs.is_object()) {
         outcome.error = "the service sent a gadget setting we cannot read";
         return outcome;
@@ -232,9 +248,9 @@ DeployOutcome RpcClient::deploy_gadget(const std::vector<std::string>& enabled_k
         else if (!deployed.body.empty()) {
             // The service explains refusals in words, including the endpoint
             // overflow. Show its words rather than inventing our own.
-            const nlohmann::json err = nlohmann::json::parse(deployed.body, nullptr, false);
+            const nlohmann::json err = parse_reply(deployed.body);
             outcome.error = (!err.is_discarded() && err.is_object() && err.contains("error") && err["error"].is_string())
-                                ? err["error"].get<std::string>()
+                                ? clip_text(err["error"].get<std::string>())
                                 : "the service refused the deploy";
         }
         else {
@@ -257,7 +273,7 @@ std::vector<std::string> RpcClient::list_payloads() {
     if (!r.ok) {
         return names;
     }
-    const nlohmann::json doc = nlohmann::json::parse(r.body, nullptr, false);
+    const nlohmann::json doc = parse_reply(r.body);
     if (doc.is_discarded() || !doc.is_object()) {
         return names;
     }
@@ -266,8 +282,17 @@ std::vector<std::string> RpcClient::list_payloads() {
         return names;
     }
     for (const auto& entry : *arr) {
-        if (entry.is_string()) {
-            names.push_back(entry.get<std::string>());
+        if (!entry.is_string() || names.size() >= kMaxListItems) {
+            continue;
+        }
+        // A stored script is a file in one directory, so its name is a file
+        // name: not too long to be one, and no path in it. The name goes back
+        // to the engine as the script to run; one that climbs out of the
+        // script directory is not listed, so it cannot be picked.
+        const auto& name = entry.get_ref<const std::string&>();
+        if (usable_name(name) && name.find('/') == std::string::npos &&
+            name.find('\0') == std::string::npos) {
+            names.push_back(name);
         }
     }
     return names;
@@ -295,15 +320,15 @@ RunOutcome RpcClient::run_payload(const std::string& bare_name) {
             outcome.error = "no service: " + r.error;
         }
         else {
-            const nlohmann::json err = nlohmann::json::parse(r.body, nullptr, false);
+            const nlohmann::json err = parse_reply(r.body);
             outcome.error = (!err.is_discarded() && err.is_object() && err.contains("error") && err["error"].is_string())
-                                ? err["error"].get<std::string>()
+                                ? clip_text(err["error"].get<std::string>())
                                 : "the service refused to run it";
         }
         return outcome;
     }
 
-    const nlohmann::json doc = nlohmann::json::parse(r.body, nullptr, false);
+    const nlohmann::json doc = parse_reply(r.body);
     if (!doc.is_discarded() && doc.is_object()) {
         outcome.job_id = jv(doc, "id", 0);
     }
@@ -366,11 +391,11 @@ ActionOutcome RpcClient::outcome_of(const RpcResult& result, const char* fallbac
         out.error = "no service: " + result.error;
         return out;
     }
-    const nlohmann::json err = nlohmann::json::parse(result.body, nullptr, false);
+    const nlohmann::json err = parse_reply(result.body);
     if (!err.is_discarded() && err.is_object()) {
         const auto field = err.find("error");
         if (field != err.end() && field->is_string() && !field->get<std::string>().empty()) {
-            out.error = field->get<std::string>();
+            out.error = clip_text(field->get<std::string>());
             return out;
         }
     }
@@ -501,7 +526,7 @@ RpcClient::WifiInfo RpcClient::fetch_wifi_info() {
         return info;  // ok stays false -- caller shows "unknown", not empty.
     }
 
-    const nlohmann::json doc = nlohmann::json::parse(r.body, nullptr, false);
+    const nlohmann::json doc = parse_reply(r.body);
     if (doc.is_discarded() || !doc.is_object()) {
         return info;
     }
@@ -510,14 +535,14 @@ RpcClient::WifiInfo RpcClient::fetch_wifi_info() {
     // (the engine encodes the enum as its name here), unlike the deploy
     // path which takes an integer. "AP_UP" / "AP_STARTING" counts as armed.
     if (auto it = doc.find("mode"); it != doc.end() && it->is_string()) {
-        info.current_mode = it->get<std::string>();
+        info.current_mode = clip_text(it->get<std::string>(), 32);
         info.ap_active = info.current_mode.rfind("AP", 0) == 0;
     }
 
     // Whatever the radio is on RIGHT NOW. For STA_CONNECTED this is the
     // joined network's SSID; for AP_UP this is the AP's own SSID.
     if (auto it = doc.find("ssid"); it != doc.end() && it->is_string()) {
-        info.current_ssid = it->get<std::string>();
+        info.current_ssid = clip_text(it->get<std::string>(), 64);
     }
 
     if (auto it = doc.find("channel"); it != doc.end() && it->is_number_integer()) {
@@ -530,10 +555,17 @@ RpcClient::WifiInfo RpcClient::fetch_wifi_info() {
     // a WPA QR before the operator even switches modes.
     if (auto cs = doc.find("currentSettings"); cs != doc.end() && cs->is_object()) {
         if (auto ap = cs->find("ap_BSS"); ap != cs->end() && ap->is_object()) {
-            if (auto s = ap->find("SSID"); s != ap->end() && s->is_string()) {
+            // These two become the join QR and the key shown beside it, so
+            // they are taken whole or not at all: 802.11 allows an SSID 32
+            // bytes and a WPA2 key 63 characters (64 as hex). Anything longer
+            // is not a network a phone could join, and a shortened key would
+            // be a wrong key shown as the right one.
+            if (auto s = ap->find("SSID"); s != ap->end() && s->is_string() &&
+                s->get_ref<const std::string&>().size() <= 32) {
                 info.ap_ssid = s->get<std::string>();
             }
-            if (auto p = ap->find("PSK"); p != ap->end() && p->is_string()) {
+            if (auto p = ap->find("PSK"); p != ap->end() && p->is_string() &&
+                p->get_ref<const std::string&>().size() <= 64) {
                 info.ap_psk = p->get<std::string>();
             }
         }
@@ -576,7 +608,7 @@ RpcClient::BluetoothInfo RpcClient::fetch_bluetooth_info() {
         return info;
     }
 
-    const nlohmann::json doc = nlohmann::json::parse(r.body, nullptr, false);
+    const nlohmann::json doc = parse_reply(r.body);
     if (doc.is_discarded() || !doc.is_object()) {
         return info;
     }
@@ -590,7 +622,7 @@ RpcClient::BluetoothInfo RpcClient::fetch_bluetooth_info() {
     // The engine has already put the bytes in display order (btmgmt reverses
     // the kernel's little-endian form).
     if (auto it = doc.find("address"); it != doc.end() && it->is_string()) {
-        info.address_hex = bluetooth_address_text(it->get_ref<const std::string&>());
+        info.address_hex = clip_text(bluetooth_address_text(it->get_ref<const std::string&>()), 32);
     }
 
     if (auto cs = doc.find("current_settings"); cs != doc.end() && cs->is_object()) {
@@ -660,13 +692,16 @@ bool RpcClient::deployed_functions(std::vector<std::string>& on) {
     if (!r.ok) {
         return false;
     }
-    const nlohmann::json gs = nlohmann::json::parse(r.body, nullptr, false);
+    const nlohmann::json gs = parse_reply(r.body);
     if (gs.is_discarded() || !gs.is_object()) {
         return false;
     }
     on.clear();
     for (auto it = gs.begin(); it != gs.end(); ++it) {
-        if (it.key().rfind("use_", 0) == 0 && it->is_boolean() && it->get<bool>()) {
+        // The engine has seven of these; a key longer than any of them, or
+        // the hundredth, is not one.
+        if (it.key().rfind("use_", 0) == 0 && it.key().size() <= 64 && on.size() < 64 &&
+            it->is_boolean() && it->get<bool>()) {
             on.push_back(it.key());
         }
     }
@@ -678,14 +713,16 @@ bool RpcClient::deployed_ums(UmsDisk& disk) {
     if (!r.ok) {
         return false;
     }
-    const nlohmann::json gs = nlohmann::json::parse(r.body, nullptr, false);
+    const nlohmann::json gs = parse_reply(r.body);
     if (gs.is_discarded() || !gs.is_object()) {
         return false;
     }
     disk = UmsDisk{};
     const auto it = gs.find("ums_settings");
     if (it != gs.end() && it->is_object()) {
-        if (it->contains("file") && (*it)["file"].is_string()) {
+        // An image name, sent back on the next deploy: whole or not at all.
+        if (it->contains("file") && (*it)["file"].is_string() &&
+            (*it)["file"].get_ref<const std::string&>().size() <= kMaxNameBytes) {
             disk.file = (*it)["file"].get<std::string>();
         }
         if (it->contains("cdrom") && (*it)["cdrom"].is_boolean()) {
@@ -769,7 +806,10 @@ RpcClient::DeployedTAS RpcClient::fetch_deployed_trigger_action_set() {
         if (q1 != std::string::npos) {
             const auto q2 = r.body.find('"', q1 + 1);
             if (q2 != std::string::npos) {
-                tas.name = r.body.substr(q1 + 1, q2 - q1 - 1);
+                // Compared with the stored names, so whole or not at all.
+                if (q2 - q1 - 1 <= kMaxNameBytes) {
+                    tas.name = r.body.substr(q1 + 1, q2 - q1 - 1);
+                }
             }
         }
     }
