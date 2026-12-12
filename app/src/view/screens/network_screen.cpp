@@ -73,6 +73,9 @@ service::SharingHotspot g_hotspot;
 // question is asked so the band can name it.
 std::string g_ap_off_loadout;
 
+// Set once this page has data worth drawing without a fetch.
+bool g_loaded = false;
+
 void refresh(service::RpcClient& client) {
     g_info = client.fetch_wifi_info();
     g_hotspot = service::read_sharing_hotspot();
@@ -394,8 +397,15 @@ void NetworkScreen::build_content(lv_obj_t* content) {
     g_join_open = false;
 
     service::RpcClient client(api_base(), token_path());
-    client.set_timeout_ms(1500);
-    refresh(client);
+    // Entering a page must not block on the engine. Tab rebuilds the screen,
+    // and this fetch used to run while the key was still being handled. If
+    // this page has been here before, draw last visit's data now and let the
+    // poll timer refresh once the operator stops moving.
+    if (!service::skip_entry_fetch(g_loaded)) {
+        client.set_timeout_ms(1500);
+        refresh(client);
+        g_loaded = true;
+    }
 
     lv_subject_add_observer_obj(view_model().gadget_cursor_subject(), state_changed, content, this);
     lv_subject_add_observer_obj(view_model().deploy_state_subject(), state_changed, content, this);

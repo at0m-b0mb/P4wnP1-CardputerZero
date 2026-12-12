@@ -35,4 +35,8 @@ bool keys_recently_active() {
     return since < static_cast<long long>(kInputSettleMs);
 }
 
+bool skip_entry_fetch(bool have_data) {
+    return have_data && keys_recently_active();
+}
+
 } // namespace service

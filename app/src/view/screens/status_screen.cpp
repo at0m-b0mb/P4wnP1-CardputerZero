@@ -58,6 +58,11 @@ service::StatusSnapshot g_snapshot;
 bool g_ever_reached = false;
 bool g_last_attempt_ok = false;
 int g_misses = 0;  // unanswered polls in a row (service::record_attempt)
+
+// Set once the first poll has run, successful or not: a page that reports
+// "not reached" still has something to draw, and re-polling a dead engine on
+// every Tab would wait out the full timeout each time.
+bool g_loaded = false;
 constexpr int kStatusTimeoutMs = 1200;
 std::int64_t g_last_ok_ms = 0;
 
@@ -170,7 +175,13 @@ void StatusScreen::build_content(lv_obj_t* content) {
     content_ = content;
     lv_subject_add_observer_obj(view_model().nav_cursor_subject(), nav_cursor_changed, content, this);
     lv_subject_add_observer_obj(view_model().dark_mode_subject(), theme_changed, content, this);
-    poll();
+    // Entering a page must not block on the engine. Tab rebuilds the screen,
+    // and this poll used to run while the key was still being handled. Once
+    // this page has data, draw it and let the timer refresh when keys settle.
+    if (!service::skip_entry_fetch(g_loaded)) {
+        poll();
+        g_loaded = true;
+    }
     poll_timer_ = lv_timer_create(poll_timer_cb, service::next_poll_ms(g_misses, kStatusPollMs), this);
     link_timer_ = lv_timer_create(link_timer_cb, service::kUsbLinkPollMs, this);
 }

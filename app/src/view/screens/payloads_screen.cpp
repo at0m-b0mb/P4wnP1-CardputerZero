@@ -10,6 +10,7 @@
 #include "asset_manager.h"
 #include "bindings.h"
 #include "redact.h"
+#include "input_activity.h"
 #include "rpc_client.h"
 #include "token_source.h"
 #include "usb_link.h"
@@ -43,6 +44,9 @@ std::string g_message;
 bool g_message_is_warning = false;
 int g_running_jobs = 0;
 int g_bash_script_count = 0;
+
+// Set once this page has a list worth drawing without a fetch.
+bool g_loaded = false;
 
 } // namespace
 
@@ -137,12 +141,20 @@ void PayloadsScreen::build_content(lv_obj_t* content) {
     content_ = content;
 
     service::RpcClient client(api_base(), token_path());
-    client.set_timeout_ms(1500);
-    g_payloads = client.list_payloads();
-    const service::StatusSnapshot s = client.fetch_status();
-    g_running_jobs = s.jobs_running;
-    const service::Listing bash = client.list_bash_scripts();
-    g_bash_script_count = bash.ok ? static_cast<int>(bash.items.size()) : 0;
+    // Entering a page must not block on the engine: Tab rebuilds the screen,
+    // and these three calls used to run while the key was still being handled.
+    // Everything they fill is a file-static that outlives the screen, so a
+    // page seen before draws from the last visit and refreshes when the
+    // operator settles.
+    if (!service::skip_entry_fetch(g_loaded)) {
+        client.set_timeout_ms(1500);
+        g_payloads = client.list_payloads();
+        const service::StatusSnapshot s = client.fetch_status();
+        g_running_jobs = s.jobs_running;
+        const service::Listing bash = client.list_bash_scripts();
+        g_bash_script_count = bash.ok ? static_cast<int>(bash.items.size()) : 0;
+        g_loaded = true;
+    }
 
     // Reuse the Cable screen's cursor: only one list is ever on screen, and a
     // second cursor subject would be a second thing to keep in step.

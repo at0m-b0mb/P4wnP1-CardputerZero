@@ -61,6 +61,10 @@ std::string g_custody_note;
 
 // Stored USB presets, fetched once per screen build.
 std::vector<std::string> g_usb_presets;
+
+// Set once the preset and disk-image catalogues have been read. Only those
+// two are reused on a revisit; the deployed state never is.
+bool g_catalogues_loaded = false;
 int g_preset_index = 0;
 CableAction g_cable_action = CableAction::Compose;
 
@@ -395,9 +399,21 @@ void CableScreen::build_content(lv_obj_t* content) {
 
     service::RpcClient client(api_base(), token_path());
     client.set_timeout_ms(1500);
-    const service::Listing presets = client.list_stored_usb_settings();
-    if (presets.ok) {
-        g_usb_presets = presets.items;
+
+    // Two different kinds of reading live in this function, and only one of
+    // them may be reused. The CATALOGUES -- stored presets, disk images --
+    // change only when someone adds one, so while the operator is walking
+    // pages with Tab this page draws the lists it already had. What is REALLY
+    // on the cable is re-read on every visit no matter how fast the pages are
+    // moving: this page's whole job is to say what the device is presenting
+    // to the host, and a stale answer there would be a lie, not a delay.
+    const bool reuse_catalogues = service::skip_entry_fetch(g_catalogues_loaded);
+
+    if (!reuse_catalogues) {
+        const service::Listing presets = client.list_stored_usb_settings();
+        if (presets.ok) {
+            g_usb_presets = presets.items;
+        }
     }
     g_preset_index = 0;
     // A page entered fresh asks nothing yet; a preset question left over from
@@ -421,7 +437,10 @@ void CableScreen::build_content(lv_obj_t* content) {
     }
 
     g_disk_index = -1;
-    list_disks(client);
+    if (!reuse_catalogues) {
+        list_disks(client);
+        g_catalogues_loaded = true;
+    }
     service::UmsDisk now;
     g_deployed_disk.clear();
     if (client.deployed_ums(now)) {

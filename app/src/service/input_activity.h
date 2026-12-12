@@ -40,4 +40,17 @@ void note_key_activity();
 // USB link) are cheap and need not.
 bool keys_recently_active();
 
+// True when a screen being entered should SKIP its initial fetch.
+//
+// Tab destroys the current screen and builds the next one, and every screen
+// fetched its data in build_content() -- about five blocking calls per press,
+// all of them while the key is being handled. That, not the periodic polls,
+// is what made walking the pages feel slow.
+//
+// Each screen keeps its data in file-static globals that outlive the screen
+// object, so a page visited before can draw from the last visit at once and
+// let its poll timer refresh when the operator settles. A page with nothing
+// to draw yet still fetches: pass whether this page has data.
+bool skip_entry_fetch(bool have_data);
+
 } // namespace service

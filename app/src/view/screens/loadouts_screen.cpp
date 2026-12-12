@@ -11,6 +11,7 @@
 #include "bindings.h"
 #include "cable_screen.h"
 #include "redact.h"
+#include "input_activity.h"
 #include "rpc_client.h"
 #include "token_source.h"
 #include "board.h"
@@ -45,6 +46,9 @@ bool g_startup_known = false;
 std::string g_message;
 LoadoutAction g_pending = LoadoutAction::None;
 
+
+// Set once this page has data worth drawing without a fetch.
+bool g_loaded = false;
 
 void refresh(service::RpcClient& client) {
     const service::Listing shelf = client.list_loadouts();
@@ -166,8 +170,15 @@ void LoadoutsScreen::build_content(lv_obj_t* content) {
     content_ = content;
 
     service::RpcClient client(api_base(), token_path());
-    client.set_timeout_ms(1500);
-    refresh(client);
+    // Entering a page must not block on the engine. Tab rebuilds the screen,
+    // and this fetch used to run while the key was still being handled. If
+    // this page has been here before, draw last visit's data now and let the
+    // poll timer refresh once the operator stops moving.
+    if (!service::skip_entry_fetch(g_loaded)) {
+        client.set_timeout_ms(1500);
+        refresh(client);
+        g_loaded = true;
+    }
 
     lv_subject_add_observer_obj(view_model().gadget_cursor_subject(), state_changed, content, this);
     lv_subject_add_observer_obj(view_model().deploy_state_subject(), state_changed, content, this);

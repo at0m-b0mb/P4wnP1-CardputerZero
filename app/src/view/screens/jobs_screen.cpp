@@ -54,6 +54,9 @@ struct Row {
 // Survives screen rebuilds, so paging away and back does not blank the list.
 std::vector<Row> g_rows;
 
+// Set once this page has rows worth drawing without a fetch.
+bool g_loaded = false;
+
 // A job's label is read from its source comment and never changes while that
 // job exists, but poll() used to re-read one per visible row EVERY two
 // seconds: five blocking calls on the UI thread, on top of the three the poll
@@ -306,7 +309,13 @@ void JobsScreen::build_content(lv_obj_t* content) {
     lv_subject_add_observer_obj(view_model().gadget_cursor_subject(), state_changed, content, this);
     lv_subject_add_observer_obj(view_model().dark_mode_subject(), state_changed, content, this);
 
-    poll();
+    // Entering a page must not block on the engine. Tab rebuilds the screen,
+    // and this poll used to run while the key was still being handled. Once
+    // this page has data, draw it and let the timer refresh when keys settle.
+    if (!service::skip_entry_fetch(g_loaded)) {
+        poll();
+        g_loaded = true;
+    }
     poll_timer_ = lv_timer_create(poll_timer_cb, service::next_poll_ms(g_misses, kJobsPollMs), this);
 }
 

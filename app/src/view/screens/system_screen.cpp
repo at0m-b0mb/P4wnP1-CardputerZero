@@ -14,6 +14,7 @@
 #include "cable_screen.h"
 #include "onboarding.h"
 #include "reach.h"
+#include "input_activity.h"
 #include "rpc_client.h"
 #include "token_source.h"
 #include "board.h"
@@ -658,12 +659,19 @@ void SystemScreen::build_content(lv_obj_t* content) {
     content_ = content;
 
     service::RpcClient client(api_base(), token_path());
-    client.set_timeout_ms(1200);
-    g_service_up = client.reachable();
-    g_checked = true;
-    probe_autostart();
-    probe_hotspot();
-    probe_boot(client);
+    // Entering a page must not block on the engine. Tab rebuilds the screen,
+    // and this probe used to run while the key was still being handled --
+    // reachable() alone waits out its timeout when the engine is down, which
+    // is the worst Tab of all. g_checked already means "we have an answer to
+    // draw", so it doubles as the flag that lets a revisit skip the probe.
+    if (!service::skip_entry_fetch(g_checked)) {
+        client.set_timeout_ms(1200);
+        g_service_up = client.reachable();
+        g_checked = true;
+        probe_autostart();
+        probe_hotspot();
+        probe_boot(client);
+    }
 
     lv_subject_add_observer_obj(view_model().gadget_cursor_subject(), state_changed, content, this);
     lv_subject_add_observer_obj(view_model().deploy_state_subject(), state_changed, content, this);
