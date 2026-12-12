@@ -52,18 +52,18 @@ dependency is missing. The log is at `/var/log/p4wnp1_panel-engine-install.log`.
 the same store package, so the setup screen does the rest:
 
 ```bash
-sudo apt install ./P4wnP1_0.9.8_rev1_arm64.deb
+sudo apt install ./P4wnP1_0.9.13_rev1_arm64.deb
 ```
 
 Or install the engine yourself first, and the setup screen never appears. Both files are on
 this repository's [latest release](https://github.com/at0m-b0mb/P4wnP1-CardputerZero/releases/latest):
 
 ```bash
-sudo apt install ./p4wnp1-aloa_0.9.4-1_arm64.deb ./P4wnP1_0.9.8_rev1_arm64.deb
+sudo apt install ./p4wnp1-aloa_0.9.5_arm64.deb ./P4wnP1_0.9.13_rev1_arm64.deb
 ```
 
-`0.9.4-1` is the engine from the
-[engine's v0.9.4 release](https://github.com/at0m-b0mb/P4wnP1_aloa/releases/tag/v0.9.4), packaged
+`0.9.5` is the engine from the
+[engine's v0.9.5 release](https://github.com/at0m-b0mb/P4wnP1_aloa/releases/tag/v0.9.5), packaged
 with this repository's auto-start units, which open the panel straight from the boot logo. With
 an older engine installed, the panel offers the update the first time it opens.
 
