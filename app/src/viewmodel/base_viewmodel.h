@@ -22,6 +22,11 @@ public:
     BaseViewModel& operator=(const BaseViewModel&) = delete;
 
     lv_subject_t* title_subject();
+
+    // Name the page whose screen is now actually built. The ScreenManager
+    // calls this when it loads a screen, NOT enter_page, so the header can
+    // never name a page whose rows are not yet on screen.
+    void publish_loaded_page_title(model::AppPage page);
     lv_subject_t* greeting_subject();
     lv_subject_t* dark_mode_subject();
     lv_subject_t* current_page_subject();

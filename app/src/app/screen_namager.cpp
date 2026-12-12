@@ -61,50 +61,51 @@ void ScreenManager::start() {
 
 void ScreenManager::show_status_screen() {
     load_screen(std::make_unique<screen::StatusScreen>(view_model_, assets_));
-    loaded_page_ = model::AppPage::Status;
-    has_loaded_page_ = true;
+    mark_loaded(model::AppPage::Status);
 }
 
 void ScreenManager::show_cable_screen() {
     load_screen(std::make_unique<screen::CableScreen>(view_model_, assets_));
-    loaded_page_ = model::AppPage::Cable;
-    has_loaded_page_ = true;
+    mark_loaded(model::AppPage::Cable);
 }
 
 void ScreenManager::show_payloads_screen() {
     load_screen(std::make_unique<screen::PayloadsScreen>(view_model_, assets_));
-    loaded_page_ = model::AppPage::Payloads;
-    has_loaded_page_ = true;
+    mark_loaded(model::AppPage::Payloads);
 }
 
 void ScreenManager::show_loadouts_screen() {
     load_screen(std::make_unique<screen::LoadoutsScreen>(view_model_, assets_));
-    loaded_page_ = model::AppPage::Loadouts;
-    has_loaded_page_ = true;
+    mark_loaded(model::AppPage::Loadouts);
 }
 
 void ScreenManager::show_jobs_screen() {
     load_screen(std::make_unique<screen::JobsScreen>(view_model_, assets_));
-    loaded_page_ = model::AppPage::Jobs;
-    has_loaded_page_ = true;
+    mark_loaded(model::AppPage::Jobs);
 }
 
 void ScreenManager::show_system_screen() {
     load_screen(std::make_unique<screen::SystemScreen>(view_model_, assets_));
-    loaded_page_ = model::AppPage::System;
-    has_loaded_page_ = true;
+    mark_loaded(model::AppPage::System);
 }
 
 void ScreenManager::show_network_screen() {
     load_screen(std::make_unique<screen::NetworkScreen>(view_model_, assets_));
-    loaded_page_ = model::AppPage::Network;
-    has_loaded_page_ = true;
+    mark_loaded(model::AppPage::Network);
 }
 
 void ScreenManager::show_bluetooth_screen() {
     load_screen(std::make_unique<screen::BluetoothScreen>(view_model_, assets_));
-    loaded_page_ = model::AppPage::Bluetooth;
+    mark_loaded(model::AppPage::Bluetooth);
+}
+
+// Records the page now on screen, and names it in the header. Every path
+// that loads a screen goes through here, so the title can never run ahead of
+// the rows beneath it.
+void ScreenManager::mark_loaded(model::AppPage page) {
+    loaded_page_ = page;
     has_loaded_page_ = true;
+    view_model_.publish_loaded_page_title(page);
 }
 
 void ScreenManager::request_page(model::AppPage page) {

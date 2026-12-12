@@ -265,8 +265,21 @@ void BaseViewModel::request_quit() {
     quit_requested_subject_.set(true);
 }
 
+// The title is deliberately NOT set here, though the page just changed.
+//
+// Building a screen is deferred to an lv_async_call so that a burst of Tabs
+// collapses into one build (ScreenManager::request_page). The title label,
+// observing its subject, had no such delay -- so between the key and the
+// build the header named the page you were going to while the rows and the
+// key hints below it still belonged to the page you had left. On a tool that
+// types into someone else's machine that is worse than ugly: the keys are
+// dispatched on the NEW page, so Enter did the thing the screen was not
+// showing. The title now waits for the screen it names.
+void BaseViewModel::publish_loaded_page_title(model::AppPage page) {
+    title_subject_.set(page_title(page).c_str());
+}
+
 void BaseViewModel::publish_all() {
-    title_subject_.set(page_title(model_.current_page()).c_str());
     greeting_subject_.set(model_.greeting());
     dark_mode_subject_.set(model_.dark_mode());
     current_page_subject_.set(page_to_int(model_.current_page()));

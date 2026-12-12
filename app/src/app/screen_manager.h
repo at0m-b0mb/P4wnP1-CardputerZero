@@ -44,6 +44,8 @@ private:
     std::unique_ptr<screen::BaseScreen> current_screen_;
     lv_observer_t* page_observer_ = nullptr;
     model::AppPage requested_page_ = model::AppPage::Status;
+    void mark_loaded(model::AppPage page);
+
     model::AppPage loaded_page_ = model::AppPage::Status;
     bool has_loaded_page_ = false;
     bool page_switch_scheduled_ = false;
