@@ -245,6 +245,12 @@ python3 tests/fake_service.py 8098 > /dev/null 2>&1 & echo $! >> "$OUT/pids"; di
 sleep 0.6
 
 section "3. the mirror socket against a hostile client"
+# On its pages, not behind the welcome tour. The tour swallows keys, so a key
+# flood aimed at it says nothing about a flood on a page that redraws itself
+# on every key. Whether the tour was already marked as seen used to depend on
+# what the sections above happened to leave in the settings file, and so did
+# the result.
+printf '[application]\ndark_mode=no\nsetup_shown=yes\n' > "$APP/config/p4wnp1_panel.conf"
 start_panel mirror
 if deadline 300 python3 "$H/mirror_attack.py" "$OUT/mirror.sock" > "$OUT/mirror-attack.txt" 2>&1; then
     grep -E "^(INFO|RESULT)" "$OUT/mirror-attack.txt"

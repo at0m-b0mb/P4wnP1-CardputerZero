@@ -41,9 +41,17 @@ struct Shared {
     std::vector<uint8_t> rgb;
     uint32_t width = 0, height = 0;
     std::deque<uint32_t> keys;
+    // Keys the LVGL thread has taken out of the queue and not pressed yet.
+    // They count against kMaxQueuedKeys like the queued ones; see there.
+    std::size_t in_flight = 0;
+    // When the SCREEN request now waiting was made. One is enough: the socket
+    // thread serves one client at a time and waits for this one's frame.
+    std::chrono::steady_clock::time_point asked_at{};
 };
 
 Shared g;
+// Keys taken from the queue and not pressed yet, oldest first. LVGL thread only.
+std::deque<uint32_t> g_pending;
 InjectFn g_inject;
 SecretFn g_secret;
 int g_listen_fd = -1;
@@ -52,10 +60,26 @@ std::string g_path;
 ino_t g_inode = 0;  // the socket we bound, so stop() never removes a successor's
 
 // Never let a press storm (a held key in a browser) queue up minutes of input.
+// The limit is on keys accepted and not yet pressed: the queue plus the ones
+// pump() has taken and is working through. Counting the queue alone let a
+// second 16 build up behind the 16 being pressed.
 constexpr std::size_t kMaxQueuedKeys = 16;
 // The LVGL loop runs every ~5 ms; a frame not served in this long means the UI
 // is wedged, and the engine's own dial deadline is 2 s.
+//
+// "Wedged" has to mean that, so a panel that is only busy pressing keys must
+// still answer. Keys can be slow: Cable lays its rows out again on every
+// cursor move, and 32 keys ahead of a frame took longer than this on a build
+// with sanitizers, where the viewer got "did not draw a frame in time". Hence
+// the two limits below.
 constexpr auto kFrameWait = std::chrono::milliseconds(1500);
+// One pass presses keys for about this long, then lets the loop draw. Cheap
+// keys still all go in one pass, as they always did; slow ones no longer hold
+// the loop for the whole queue.
+constexpr auto kPassBudget = std::chrono::milliseconds(100);
+// A frame waits for the keys sent before it, so that it shows what they did.
+// Past this long it stops waiting and shows how far the panel has got.
+constexpr auto kFrameSoon = std::chrono::milliseconds(500);
 
 void log_line(const char* fmt, const std::string& a) {
     std::fprintf(stderr, "[mirror] ");
@@ -115,6 +139,7 @@ bool read_line(int fd, std::string& line) {
 void answer_screen(int fd) {
     std::unique_lock<std::mutex> lk(g.mu);
     const uint64_t mine = ++g.asked;
+    g.asked_at = std::chrono::steady_clock::now();
     if (!g.cv.wait_for(lk, kFrameWait, [&] { return g.served >= mine; })) {
         lk.unlock();
         send_str(fd, "ERR the panel did not draw a frame in time\n");
@@ -160,7 +185,7 @@ void answer_key(int fd, const std::string& name) {
         // device would erase it before anyone had read it.
         if (g.secret_now) {
             reply = "NO the first-run walkthrough is showing the admin password\n";
-        } else if (g.keys.size() >= kMaxQueuedKeys) {
+        } else if (g.keys.size() + g.in_flight >= kMaxQueuedKeys) {
             reply = "ERR dropped (ui busy)\n";
         } else {
             g.keys.push_back(code);
@@ -226,7 +251,8 @@ void serve(int listen_fd) {
         // what keeps a frame request from racing a key it just sent. A key
         // can therefore queue behind a SCREEN, but that waits the full
         // kFrameWait only when the UI thread is wedged -- normally one ~5 ms
-        // loop pass -- and a key sent then could not be acted on anyway.
+        // loop pass, at most about kFrameSoon behind slow keys -- and a key
+        // sent then could not be acted on anyway.
         handle(fd);
         ::close(fd);
     }
@@ -312,53 +338,74 @@ bool start(InjectFn inject, SecretFn secret) {
 }
 
 void pump() {
-    bool want_frame = false;
-    std::deque<uint32_t> keys;
+    using clock = std::chrono::steady_clock;
     const bool secret = g_secret && g_secret();
+    bool want_frame = false;
+    bool overdue = false;
     {
         std::lock_guard<std::mutex> lk(g.mu);
         g.secret_now = secret;
         want_frame = g.asked > g.served;
-        keys.swap(g.keys);
+        overdue = want_frame && clock::now() - g.asked_at >= kFrameSoon;
+        g_pending.insert(g_pending.end(), g.keys.begin(), g.keys.end());
+        g.keys.clear();
+        if (secret) {
+            g_pending.clear();  // queued just before the walkthrough appeared: drop
+        }
+        g.in_flight = g_pending.size();
     }
-    if (secret) {
-        keys.clear();  // queued just before the walkthrough appeared: drop
+
+    // The frame, when no key is waiting ahead of it, or when it has waited
+    // long enough. Here, before this pass presses anything: lv_timer_handler
+    // has run since the last key, so the screen is whole. Right after a key
+    // it is not: a page change redraws its title at once but its body on the
+    // next timer tick, and the first capture showed the new title over the
+    // old page. That is why a frame asked for alongside a key waits a pass.
+    if (want_frame && (g_pending.empty() || overdue)) {
+        std::vector<uint8_t> rgb;
+        uint32_t w = 0, h = 0;
+        const bool ok = !secret && screenshot::capture_rgb(rgb, w, h);
+        {
+            std::lock_guard<std::mutex> lk(g.mu);
+            g.withheld = secret;
+            g.captured = ok;
+            if (ok) {
+                g.rgb.swap(rgb);
+                g.width = w;
+                g.height = h;
+            } else {
+                g.rgb.clear();  // never serve a stale frame from before a secret
+            }
+            g.served = g.asked;
+        }
+        g.cv.notify_all();
     }
-    // Keys first, so a frame asked for right after a key shows its effect.
-    // The secret check runs again before EVERY key, not once per batch: one
-    // key can open the walkthrough (closing the engine card does), and the
-    // rest of a burst would then have pressed through the password unseen.
-    for (uint32_t k : keys) {
+
+    // Keys, oldest first, until the pass has used its time. The secret check
+    // runs again before EVERY key, not once per pass: one key can open the
+    // walkthrough (closing the engine card does), and the rest of a burst
+    // would then have pressed through the password unseen.
+    const auto pass_started = clock::now();
+    while (!g_pending.empty()) {
         if (g_secret && g_secret()) {
+            g_pending.clear();
+        } else {
+            const uint32_t k = g_pending.front();
+            g_pending.pop_front();
+            if (g_inject) {
+                g_inject(k);
+            }
+        }
+        {
+            // One pressed, one more may be accepted: the socket thread sees
+            // room as it appears.
+            std::lock_guard<std::mutex> lk(g.mu);
+            g.in_flight = g_pending.size();
+        }
+        if (clock::now() - pass_started >= kPassBudget) {
             break;
         }
-        if (g_inject) {
-            g_inject(k);
-        }
     }
-    // A frame asked for alongside a key waits one pass of lv_timer_handler:
-    // a page change redraws its title at once but its body on the next timer
-    // tick, and the first capture showed the new title over the old page.
-    if (!want_frame || !keys.empty()) {
-        return;
-    }
-    std::vector<uint8_t> rgb;
-    uint32_t w = 0, h = 0;
-    const bool ok = !secret && screenshot::capture_rgb(rgb, w, h);
-    {
-        std::lock_guard<std::mutex> lk(g.mu);
-        g.withheld = secret;
-        g.captured = ok;
-        if (ok) {
-            g.rgb.swap(rgb);
-            g.width = w;
-            g.height = h;
-        } else {
-            g.rgb.clear();  // never serve a stale frame from before a secret
-        }
-        g.served = g.asked;
-    }
-    g.cv.notify_all();
 }
 
 void stop() {

@@ -10,7 +10,7 @@
   <a href="LICENSE"><img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0--only-8A6A1F"></a>
   <img alt="Target" src="https://img.shields.io/badge/target-CardputerZero%20%C2%B7%20aarch64-1A1713">
   <img alt="Package" src="https://img.shields.io/badge/package-p4wnp1--panel.deb-1A1713">
-  <img alt="Tests" src="https://img.shields.io/badge/host%20suites-21%20passing-2E6F4E">
+  <img alt="Tests" src="https://img.shields.io/badge/host%20suites-22%20passing-2E6F4E">
   <img alt="Hardware" src="https://img.shields.io/badge/on%20device-verified%20%C2%B7%20USB%20enumerates-8A6A1F">
 </p>
 
@@ -283,7 +283,7 @@ what cannot.
 ## Building
 
 ```bash
-./run-tests.sh      # twenty-one host suites, none needing hardware
+./run-tests.sh      # twenty-two host suites, none needing hardware
 ./build-deb.sh      # the arm64 .deb, built natively in a Debian container
 ./test-install.sh   # install it, inspect it, remove it, purge it
 ./test-hostile.sh   # the panel, under sanitizers, against an engine that misbehaves
@@ -307,6 +307,7 @@ what cannot.
 | `test_qr_payload` | WPA QR format correctness for Wi-Fi join codes |
 | `test_script_names` | that payload paths are joined correctly for the engine |
 | `test_usb_link` | USB link state detection from gadget sysfs |
+| `test_mirror_queue` | that a remote panel busy pressing keys still answers: at most 16 keys accepted and not yet pressed, one pass of presses bounded in time, and a frame that waits half a second at most for the keys sent before it |
 | `test_child_proc` | that the sudo password is wiped once handed over, and that the installer's helper cannot flood the panel |
 
 **The panel checks who it is talking to.** Port 8000 is unprivileged: while the engine is down,

@@ -94,6 +94,11 @@ clang++ -std=c++17 -Wall -Wextra -DP4WNP1_DEV_OVERRIDES=0 \
   tests/test_socket_trust.cpp -o "$OUT/socktrust-device"
 run "the engine's place, built as the device is" "$OUT/socktrust-device" device
 
+# The remote panel's socket and pump(), with a stand-in for the screen.
+clang++ -std=c++17 -Wall -Wextra -Isrc/platform -Isrc/service \
+  src/platform/screen_mirror.cpp tests/test_mirror_queue.cpp -o "$OUT/mirrorq"
+run "remote panel key queue" "$OUT/mirrorq"
+
 clang++ -std=c++17 -Wall -Wextra -I"$JSON" \
   src/service/status_parse.cpp src/service/catalog.cpp src/service/rpc_client.cpp src/service/script_names.cpp \
   src/service/socket_trust.cpp src/service/engine_endpoint.cpp \

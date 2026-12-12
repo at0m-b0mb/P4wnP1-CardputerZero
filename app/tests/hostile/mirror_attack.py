@@ -96,7 +96,9 @@ for i in range(4):
 stop = True
 print("INFO  during a 12-thread silent flood: worst wait %.1fs, %d of 4 unanswered" % (worst, fails)); sys.stdout.flush()
 time.sleep(3)
-# key flood
+# key flood. The one Tab that was accepted at the top left the panel on Cable,
+# which lays its rows out again each time the cursor moves: every key here
+# costs a redraw, and the frame asked for at the end waits behind them.
 acc = drop = other = 0
 for i in range(400):
     r = ask("KEY down", timeout=2)
@@ -105,7 +107,9 @@ for i in range(400):
     else: other += 1
 print("INFO  400 KEY down: %d accepted, %d dropped (queue cap), %d other" % (acc, drop, other))
 alive("after a 400-key flood")
-r = ask("SCREEN", timeout=6); check("SCREEN still returns a PNG at the end", r.startswith(b"OK ") and b"\x89PNG" in r[:40], r[:30])
+t = time.time(); r = ask("SCREEN", timeout=6); dt = time.time() - t
+check("SCREEN still returns a PNG at the end", r.startswith(b"OK ") and b"\x89PNG" in r[:40], r[:30])
+print("INFO  that frame, behind the keys still queued, took %.2fs (the mirror waits 1.5 s)" % dt)
 print("INFO  connections refused by the full backlog and retried: %d" % refused[0])
 bad = [x for x in results if not x[1]]
 print("\nRESULT: %d checks, %d failed" % (len(results), len(bad)))
