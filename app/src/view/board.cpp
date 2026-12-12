@@ -191,11 +191,20 @@ void style_keycap(lv_obj_t* label, const Type& t, const ThemePalette& p) {
     lv_obj_set_style_border_width(label, 1, 0);
     lv_obj_set_style_radius(label, 3, 0);
     lv_obj_set_style_pad_hor(label, 4, 0);
-    lv_obj_set_style_pad_top(label, 0, 0);
-    lv_obj_set_style_pad_bottom(label, 1, 0);
+    // Centre the INK, not the line box. A label draws from the top of its
+    // content box, and the line box always keeps descender room under the
+    // baseline -- room that "Esc", "Tab", "Del" and every other legend here
+    // leaves empty, because none of them has a descender. Padding the two
+    // sides equally therefore sits every legend high in its cap, with the
+    // slack showing as a gap along the bottom edge. Giving the top half the
+    // descent back puts the glyphs on the cap's middle.
+    const int descent = t.key ? t.key->base_line : 0;
+    const int lift = (descent + 1) / 2;
+    lv_obj_set_style_pad_top(label, lift, 0);
+    lv_obj_set_style_pad_bottom(label, 0, 0);
     lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
     // A one-letter key is at least as wide as it is tall: a cap, not a tag.
-    const int h = lv_font_get_line_height(t.key) + 1;
+    const int h = lv_font_get_line_height(t.key) + lift;
     lv_obj_set_style_min_width(label, h + 2, 0);
 }
 

@@ -11,6 +11,7 @@
 #include "bindings.h"
 #include "freshness.h"
 #include "redact.h"
+#include "input_activity.h"
 #include "rpc_client.h"
 #include "token_source.h"
 #include "board.h"
@@ -21,6 +22,8 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -50,6 +53,36 @@ struct Row {
 
 // Survives screen rebuilds, so paging away and back does not blank the list.
 std::vector<Row> g_rows;
+
+// A job's label is read from its source comment and never changes while that
+// job exists, but poll() used to re-read one per visible row EVERY two
+// seconds: five blocking calls on the UI thread, on top of the three the poll
+// already makes. Keys are read inside lv_timer_handler(), the same call these
+// run in, so each one is time the device ignores the keyboard -- which is the
+// lag the panel had and the web console did not.
+//
+// Keyed by job id, and an id is dropped as soon as it leaves the running
+// list. The engine can restart and hand the same id to a different job, but
+// only after the old one is gone, so the entry is always evicted first.
+std::map<int, std::string> g_label_cache;
+
+std::string label_for(service::RpcClient& client, int id) {
+    const auto found = g_label_cache.find(id);
+    if (found != g_label_cache.end()) {
+        return found->second;
+    }
+    std::string label = client.job_label(id);
+    g_label_cache.emplace(id, label);
+    return label;
+}
+
+void forget_labels_except(const std::vector<int>& live) {
+    for (auto it = g_label_cache.begin(); it != g_label_cache.end();) {
+        it = (std::find(live.begin(), live.end(), it->first) == live.end())
+                 ? g_label_cache.erase(it)
+                 : std::next(it);
+    }
+}
 bool g_ever_reached = false;
 bool g_last_attempt_ok = false;
 int g_misses = 0;  // unanswered polls in a row (service::record_attempt)
@@ -189,6 +222,12 @@ JobsScreen::~JobsScreen() {
 }
 
 void JobsScreen::poll_timer_cb(lv_timer_t* timer) {
+    // Not while the operator is still pressing: this call blocks the
+    // thread that reads the keyboard (service/input_activity.h). The
+    // timer keeps its period and comes round again.
+    if (service::keys_recently_active()) {
+        return;
+    }
     auto* self = static_cast<JobsScreen*>(lv_timer_get_user_data(timer));
     if (self) {
         self->poll();
@@ -218,13 +257,14 @@ void JobsScreen::poll() {
     }
 
     if (ids.ok) {
+        forget_labels_except(ids.ids);
         std::vector<Row> rows;
         rows.reserve(ids.ids.size());
         for (std::size_t i = 0; i < ids.ids.size(); ++i) {
             Row row;
             row.id = ids.ids[i];
             if (i < static_cast<std::size_t>(view::list_rows_that_fit(false))) {
-                row.label = client.job_label(row.id);
+                row.label = label_for(client, row.id);
             }
             rows.push_back(row);
         }

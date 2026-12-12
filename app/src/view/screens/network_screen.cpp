@@ -13,6 +13,7 @@
 #include "qr.h"
 #include "reach.h"
 #include "redact.h"
+#include "input_activity.h"
 #include "rpc_client.h"
 #include "board.h"
 #include "theme.h"
@@ -359,6 +360,12 @@ void NetworkScreen::state_changed(lv_observer_t* observer, lv_subject_t*) {
 }
 
 void NetworkScreen::poll_timer_cb(lv_timer_t* timer) {
+    // Not while the operator is still pressing: this call blocks the
+    // thread that reads the keyboard (service/input_activity.h). The
+    // timer keeps its period and comes round again.
+    if (service::keys_recently_active()) {
+        return;
+    }
     auto* self = static_cast<NetworkScreen*>(lv_timer_get_user_data(timer));
     if (self) {
         self->poll();

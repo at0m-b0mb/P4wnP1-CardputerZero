@@ -12,6 +12,7 @@
 #include "bindings.h"
 #include "reach.h"
 #include "redact.h"
+#include "input_activity.h"
 #include "rpc_client.h"
 #include "token_source.h"
 #include "usb_link.h"
@@ -95,6 +96,12 @@ StatusScreen::~StatusScreen() {
 }
 
 void StatusScreen::poll_timer_cb(lv_timer_t* timer) {
+    // Not while the operator is still pressing: this call blocks the
+    // thread that reads the keyboard (service/input_activity.h). The
+    // timer keeps its period and comes round again.
+    if (service::keys_recently_active()) {
+        return;
+    }
     auto* self = static_cast<StatusScreen*>(lv_timer_get_user_data(timer));
     if (self) {
         self->poll();

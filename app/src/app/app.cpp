@@ -13,6 +13,7 @@
 #include "asset_manager.h"
 #include "creds_source.h"
 #include "help_popup.h"
+#include "input_activity.h"
 #include "logger.h"
 #include "engine_setup.h"
 #include "onboarding.h"
@@ -222,6 +223,11 @@ public:
 
 private:
     bool handle_key(uint32_t key, bool long_pressed) {
+        // Before anything decides what the key MEANS: the polls read this to
+        // stay off the UI thread while the operator is still pressing
+        // (service/input_activity.h).
+        service::note_key_activity();
+
         if (key == platform::kKeyPrintScreen) {
             // Never while the walkthrough holds the one-time admin password:
             // the capture is a PNG in ~/Pictures/Screenshots that outlives the
