@@ -11,7 +11,10 @@
 # WHAT IT COVERS
 #   1. every parser of text the panel did not write, fuzzed in-process
 #   2. the panel walking its pages with random keys while the engine's port
-#      answers with hostile contents, wrong types and broken transport
+#      answers with hostile contents, wrong types and broken transport; the
+#      same again with that engine behind the unix socket; and something that
+#      is not the engine answering on the socket and on port 8000, which the
+#      panel must walk past without sending it anything
 #   3. the mirror socket: malformed commands, floods, stalled and vanishing clients
 #   4. the mirror refusing frames and keys while the one-time password is up
 #   5. the engine installer card against a helper that floods, stalls and lies
@@ -88,10 +91,21 @@ done
 # One panel run against the hostile engine: page and keys follow from the seed.
 cat > "$OUT/trial.sh" <<'TRIAL'
 #!/bin/bash
-seed=$1; mode=$2; nkeys=$3
+seed=$1; mode=$2; nkeys=$3; via=${4:-tcp}
 port=$((8200 + seed % 300)); home=$OUT/home-$seed; log=$OUT/trial-$seed.log
 mkdir -p "$home"; printf 'not-a-real-token' > "$home/token"
-python3 "$H/chaos_service.py" $port $seed $mode > "$OUT/svc-$seed.log" 2>&1 & svc=$!
+if [ "$via" = unix ]; then
+  # The engine's own socket, as the panel reaches a real one: a folder of its
+  # own, short enough for a socket path. The stand-in runs as this account, so
+  # this account is who the panel is told to expect.
+  sd=$(mktemp -d /tmp/p4h.XXXXXX); mkdir "$sd/engine"; chmod 755 "$sd/engine"
+  listen=unix:$sd/engine/api.sock; api=$listen
+  stats() { curl -s --max-time 2 --unix-socket "$sd/engine/api.sock" http://localhost/__stats; }
+else
+  sd=; listen=$port; api=http://127.0.0.1:$port
+  stats() { curl -s --max-time 2 http://127.0.0.1:$port/__stats; }
+fi
+python3 "$H/chaos_service.py" $listen $seed $mode > "$OUT/svc-$seed.log" 2>&1 & svc=$!
 for _ in 1 2 3 4 5 6 7 8 9 10; do grep -q "chaos ready" "$OUT/svc-$seed.log" 2>/dev/null && break; sleep 0.2; done
 keys=$(python3 - $seed $nkeys <<'PY'
 import random, sys
@@ -102,19 +116,20 @@ print(",".join(r.choice(pool) for _ in range(int(sys.argv[2]))))
 PY
 )
 pages=(status cable payloads loadouts jobs system network bluetooth); page=${pages[$((seed % 8))]}
-( cd "$APP" && HOME=$home SDL_VIDEODRIVER=dummy P4WNP1_API=http://127.0.0.1:$port P4WNP1_TOKEN=$home/token \
+( cd "$APP" && HOME=$home SDL_VIDEODRIVER=dummy P4WNP1_API=$api P4WNP1_ENGINE_UID=$(id -u) P4WNP1_TOKEN=$home/token \
   P4WNP1_PAGE=$page P4WNP1_KEYS="$keys" P4WNP1_SHOT=1200 P4WNP1_MIRROR_SOCKET=$OUT/m-$seed.sock \
   perl -e 'alarm 120; exec @ARGV' "$BIN" > "$log" 2>&1 )
 rc=$?
-calls=$(curl -s --max-time 2 http://127.0.0.1:$port/__stats | python3 -c "import json,sys; print(sum(json.load(sys.stdin).values()))" 2>/dev/null)
+calls=$(stats | python3 -c "import json,sys; print(sum(json.load(sys.stdin).values()))" 2>/dev/null)
 kill $svc 2>/dev/null; wait $svc 2>/dev/null
+[ -n "$sd" ] && rm -rf "$sd"
 ours=$(grep -E "runtime error:" "$log" | grep -vc "darwin-arm64-deps")
 verdict=ok
 if grep -qE "AddressSanitizer|terminate called|libc\+\+abi" "$log" || [ "$ours" -gt 0 ]; then verdict=FINDING
 elif [ $rc -eq 142 ]; then verdict=HANG
 elif [ $rc -ne 0 ]; then verdict=EXIT-$rc
 elif [ "${calls:-0}" -lt 1 ]; then verdict=NEVER-ASKED; fi   # a run that never reached the engine proves nothing
-echo "$seed $mode $page $verdict calls=${calls:-0}"
+echo "$seed $mode $page $verdict calls=${calls:-0} via=$via"
 if [ "$verdict" = ok ]; then rm -rf "$log" "$home" "$OUT/svc-$seed.log"; else echo "$keys" > "$OUT/trial-$seed.keys"; fi
 TRIAL
 chmod +x "$OUT/trial.sh"
@@ -136,6 +151,81 @@ for mode in mix shaped types transport; do
     if [ "$ok" -ne "$TRIALS" ]; then grep -v " ok " "$OUT/batch-$mode.txt" | head -10; fail=1; fi
     base=$((base + 300))
 done
+
+section "2b. the same engine behind the unix socket (the known cases, $TRIALS mixed trials)"
+# Everything above reached the stand-in on a TCP port, as an engine before
+# 0.9.5 is reached. From 0.9.5 the panel reaches the engine on its unix
+# socket, so the same replies have to be survived on that path too.
+for seed in 131 214; do
+    line=$("$OUT/trial.sh" $seed mix 60 unix)
+    printf '  known case %s: %s\n' "$seed" "$(echo "$line" | cut -d' ' -f3-)"
+    case "$line" in *" ok "*) ;; *) fail=1 ;; esac
+done
+seq $base $((base + TRIALS - 1)) | xargs -P "$JOBS" -I{} "$OUT/trial.sh" {} mix 60 unix > "$OUT/batch-unix.txt" 2>&1
+ok=$(grep -c " ok " "$OUT/batch-unix.txt"); n=$(grep -cE "^[0-9]+ mix " "$OUT/batch-unix.txt")
+printf '  %-10s %s of %s ok\n' "socket" "$ok" "$n"
+if [ "$ok" -ne "$TRIALS" ]; then grep -v " ok " "$OUT/batch-unix.txt" | head -10; fail=1; fi
+
+section "2c. something that is not the engine, where the engine should be"
+# The engine package says its engine has a socket (the marker). What answers
+# on that socket runs as this account, and the panel is told to expect another
+# (on the device: root). A second one holds port 8000, which is where a panel
+# that fell back would go. The panel walks its pages; both must count nothing.
+sq=$(mktemp -d /tmp/p4sq.XXXXXX); mkdir "$sq/engine"; chmod 755 "$sq/engine"; : > "$sq/marker"
+me=$(id -u); other=0; [ "$me" -eq 0 ] && other=65534
+python3 "$H/chaos_service.py" "unix:$sq/engine/api.sock" 7 shaped > "$OUT/sq-unix.log" 2>&1 & squ=$!; echo $squ >> "$OUT/pids"
+python3 "$H/chaos_service.py" 8000 7 shaped > "$OUT/sq-tcp.log" 2>&1 & sqt=$!; echo $sqt >> "$OUT/pids"
+for _ in $(seq 1 15); do grep -q "chaos ready" "$OUT/sq-unix.log" 2>/dev/null && break; sleep 0.2; done
+sleep 0.4
+port8000=yes; grep -q "chaos ready" "$OUT/sq-tcp.log" 2>/dev/null || port8000=no
+# How many calls a listener has answered: "unix" or "tcp".
+asked() {
+    if [ "$1" = unix ]; then curl -s --max-time 2 --unix-socket "$sq/engine/api.sock" http://localhost/__stats
+    else curl -s --max-time 2 http://127.0.0.1:8000/__stats; fi |
+        python3 -c "import json,sys; print(sum(json.load(sys.stdin).values()))" 2>/dev/null || echo "?"
+}
+# One walk through the pages. $1 = a name for the log, then environment words.
+walk() {
+    local tag=$1; shift
+    mkdir -p "$OUT/sqhome"; printf 'not-a-real-token' > "$OUT/sqhome/token"
+    ( cd "$APP" && env HOME="$OUT/sqhome" SDL_VIDEODRIVER=dummy P4WNP1_TOKEN="$OUT/sqhome/token" \
+        P4WNP1_MIRROR_SOCKET="$OUT/sq.sock" P4WNP1_PAGE=status P4WNP1_SHOT=1200 \
+        P4WNP1_KEYS="tab,down,enter,y,tab,enter,down,enter,tab,down,enter,y,tab,enter,tab,enter,y,tab,q,esc,tab,down,enter,tab,enter" \
+        "$@" perl -e 'alarm 120; exec @ARGV' "$BIN" > "$OUT/sq-$tag.log" 2>&1 )
+    local rc=$?
+    if bad_log "$OUT/sq-$tag.log"; then echo FINDING; elif [ $rc -eq 142 ]; then echo HANG
+    elif [ $rc -ne 0 ]; then echo "EXIT-$rc"; else echo ok; fi
+}
+# $1 what, $2 the walk's verdict, $3 listener, $4 "none" (it must have been asked nothing) or "some"
+judge() {
+    local n; n=$(asked "$3"); local good=no
+    if [ "$4" = none ]; then [ "$2" = ok ] && [ "$n" = 0 ] && good=yes
+    else [ "$2" = ok ] && [ "$n" != "?" ] && [ "$n" -gt 0 ] && good=yes; fi
+    printf '  %-58s %s (walk %s, calls %s)\n' "$1" "$([ $good = yes ] && echo pass || echo FAIL)" "$2" "$n"
+    [ $good = yes ] || fail=1
+}
+if ! grep -q "chaos ready" "$OUT/sq-unix.log" 2>/dev/null; then
+    echo "  FAIL: the stand-in never started on its socket"; fail=1
+else
+    v=$(walk wrong-owner P4WNP1_API="unix:$sq/engine/api.sock" P4WNP1_ENGINE_UID=$other P4WNP1_ENGINE_MARKER="$sq/marker")
+    judge "a socket that is not the engine's: sent nothing" "$v" unix none
+    [ $port8000 = yes ] && judge "...and port 8000 was not asked instead" "$v" tcp none
+    v=$(walk engine-down P4WNP1_API="unix:$sq/engine/gone.sock" P4WNP1_ENGINE_UID=$me P4WNP1_ENGINE_MARKER="$sq/marker")
+    judge "engine down: the socket's neighbour is sent nothing" "$v" unix none
+    [ $port8000 = yes ] && judge "...and whatever holds port 8000 is sent nothing" "$v" tcp none
+    # The controls: the same walk reaches the same listeners when it should,
+    # so a count of nothing above is the panel refusing, not the walk failing.
+    v=$(walk control-socket P4WNP1_API="unix:$sq/engine/api.sock" P4WNP1_ENGINE_UID=$me P4WNP1_ENGINE_MARKER="$sq/marker")
+    judge "control: the same socket, expected to be ours, is asked" "$v" unix some
+    if [ $port8000 = yes ]; then
+        v=$(walk control-port P4WNP1_API="unix:$sq/engine/gone.sock" P4WNP1_ENGINE_UID=$me P4WNP1_ENGINE_MARKER="$sq/no-marker")
+        judge "control: no marker (an old engine), so port 8000 is asked" "$v" tcp some
+    else
+        echo "  NOT RUN: port 8000 is in use on this machine, so the two port checks and their control were skipped"
+    fi
+fi
+kill $squ $sqt 2>/dev/null; wait $squ $sqt 2>/dev/null
+rm -rf "$sq"
 
 # A panel that stays up, for the socket tests. $1 = extra environment as KEY=VALUE words.
 start_panel() {

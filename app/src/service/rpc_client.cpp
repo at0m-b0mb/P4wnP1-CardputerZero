@@ -8,6 +8,7 @@
 #include "json_safe.h"
 
 #include "script_names.h"
+#include "socket_trust.h"
 
 #include <curl/curl.h>
 
@@ -17,6 +18,8 @@
 #include <fstream>
 #include <sstream>
 #include <utility>
+
+#include <sys/socket.h>
 
 namespace service {
 namespace {
@@ -37,6 +40,33 @@ std::size_t collect(void* data, std::size_t size, std::size_t count, void* user)
     }
     out->append(static_cast<char*>(data), total);
     return total;
+}
+
+// The connection to the engine's socket, made by us rather than by libcurl so
+// that the peer can be checked before libcurl writes a request -- and with it
+// the token -- into it.
+struct SocketDial {
+    std::string path;
+    uid_t engine_uid = 0;
+    std::string why;  // set when the connection was refused
+};
+
+// libcurl asks for a socket; it is given one that is already connected and
+// already checked, or none.
+curl_socket_t open_checked(void* user, curlsocktype, struct curl_sockaddr* address) {
+    auto* dial = static_cast<SocketDial*>(user);
+    if (!address || address->family != AF_UNIX) {
+        // Only ever the unix socket. Anything else would be a connection
+        // nobody has checked.
+        dial->why = "the engine socket was not used";
+        return CURL_SOCKET_BAD;
+    }
+    const int fd = connect_to_peer(dial->path, dial->engine_uid, dial->why);
+    return fd < 0 ? CURL_SOCKET_BAD : static_cast<curl_socket_t>(fd);
+}
+
+int already_connected(void*, curl_socket_t, curlsocktype) {
+    return CURL_SOCKOPT_ALREADY_CONNECTED;
 }
 
 std::string trimmed(std::string value) {
@@ -94,12 +124,26 @@ std::string bluetooth_address_text(const std::string& encoded) {
     return text;
 }
 
-RpcClient::RpcClient(std::string base_url, std::string token_path)
-    : base_url_(std::move(base_url)), token_path_(std::move(token_path)) {
-    while (!base_url_.empty() && base_url_.back() == '/') {
-        base_url_.pop_back();
+RpcClient::RpcClient(EngineEndpoint endpoint, std::string token_path)
+    : endpoint_(std::move(endpoint)), token_path_(std::move(token_path)) {
+    while (!endpoint_.base_url.empty() && endpoint_.base_url.back() == '/') {
+        endpoint_.base_url.pop_back();
     }
 }
+
+namespace {
+
+EngineEndpoint unchecked_url(std::string base_url) {
+    EngineEndpoint endpoint;
+    endpoint.link = EngineLink::Legacy;
+    endpoint.base_url = std::move(base_url);
+    return endpoint;
+}
+
+} // namespace
+
+RpcClient::RpcClient(std::string base_url, std::string token_path)
+    : RpcClient(unchecked_url(std::move(base_url)), std::move(token_path)) {}
 
 std::string RpcClient::bearer_token() {
     if (!token_.empty()) {
@@ -133,13 +177,35 @@ std::string RpcClient::bearer_token() {
 RpcResult RpcClient::call(const std::string& method, const std::string& json_body) {
     RpcResult result;
 
+    // A socket was expected and no trustworthy one is there. Nothing is
+    // opened and the token is not even read: there is nobody to give it to.
+    if (endpoint_.link == EngineLink::Refused) {
+        result.error = endpoint_.why.empty() ? "the engine is not running" : endpoint_.why;
+        return result;
+    }
+
+    SocketDial dial;
+    if (endpoint_.link == EngineLink::Socket) {
+        // The path was the engine's when the endpoint was made. Look again:
+        // a client can outlive an engine. And never fall back from here --
+        // a socket that has gone is the engine being down, which is when the
+        // port can be somebody else's.
+        const SocketTrust trust = verify_engine_socket(endpoint_.socket_path, endpoint_.engine_uid);
+        if (!trust.ok) {
+            result.error = trust.present ? trust.why : "the engine is not running";
+            return result;
+        }
+        dial.path = endpoint_.socket_path;
+        dial.engine_uid = endpoint_.engine_uid;
+    }
+
     CURL* curl = curl_easy_init();
     if (!curl) {
         result.error = "curl unavailable";
         return result;
     }
 
-    const std::string url = base_url_ + "/api/v1/rpc/" + method;
+    const std::string url = endpoint_.base_url + "/api/v1/rpc/" + method;
     const std::string token = bearer_token();
 
     curl_slist* headers = nullptr;
@@ -169,6 +235,16 @@ RpcResult RpcClient::call(const std::string& method, const std::string& json_bod
 #if LIBCURL_VERSION_NUM >= 0x075500
     curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http");
 #endif
+    if (endpoint_.link == EngineLink::Socket) {
+        // The host in the URL is a placeholder; this is where it goes. The
+        // socket is opened by open_checked, which hands libcurl a connection
+        // only once the kernel has named the engine's account as its peer.
+        // libcurl writes the request, token included, after that and not before.
+        curl_easy_setopt(curl, CURLOPT_UNIX_SOCKET_PATH, dial.path.c_str());
+        curl_easy_setopt(curl, CURLOPT_OPENSOCKETFUNCTION, open_checked);
+        curl_easy_setopt(curl, CURLOPT_OPENSOCKETDATA, &dial);
+        curl_easy_setopt(curl, CURLOPT_SOCKOPTFUNCTION, already_connected);
+    }
 
     const CURLcode code = curl_easy_perform(curl);
     if (code == CURLE_OK) {
@@ -188,6 +264,12 @@ RpcResult RpcClient::call(const std::string& method, const std::string& json_bod
         result.dropped = code == CURLE_GOT_NOTHING || code == CURLE_RECV_ERROR ||
                          code == CURLE_PARTIAL_FILE ||
                          (code == CURLE_OPERATION_TIMEDOUT && connect_us > 0);
+        if (!dial.why.empty()) {
+            // Refused before anything was sent: say why, in our words rather
+            // than libcurl's "couldn't connect".
+            result.error = dial.why;
+            result.dropped = false;
+        }
     }
 
     curl_slist_free_all(headers);

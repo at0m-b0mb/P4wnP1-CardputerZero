@@ -115,6 +115,13 @@ check "procps is a dependency"             'dpkg-query -W -f="\${Depends}" p4wnp
 # Auto-start is global; only the panel's users (sudo) may get a panel.
 check "auto-start gated on the sudo group" 'grep -qx "ConditionGroup=sudo" /usr/lib/systemd/user/p4wnp1_panel-gate.service'
 check "VERSION recorded"                   '[ -s /var/lib/p4wnp1/VERSION ]'
+# The panel reads this marker as "expect the engine on its socket, never on
+# port 8000". It is only worth anything if nobody but root can take it away.
+M=/usr/lib/p4wnp1-aloa/api-socket
+check "socket marker shipped, root's, 0644"  '[ "$(stat -c "%U %a %F" $M)" = "root 644 regular file" ]'
+check "...in a directory only root can write" '[ "$(stat -c "%U %a" /usr/lib/p4wnp1-aloa)" = "root 755" ]'
+check "...naming the socket the engine makes" '[ "$(cat $M)" = /run/p4wnp1-engine/api.sock ] && grep -q -a -F "$(cat $M)" /usr/local/bin/P4wnP1_service'
+no    "the hotspot helper never asks port 8000" 'grep -q "127.0.0.1:8000" /usr/lib/p4wnp1-aloa/share-hotspot'
 # The engine starts dnsmasq itself, per interface. The `dnsmasq` package would
 # also enable a system DNS server on 0.0.0.0:53 -- on the owner's home LAN.
 check "dnsmasq binary present for the engine" '[ -x /usr/sbin/dnsmasq ]'
@@ -196,6 +203,7 @@ FB=/tmp/gate-bin; S=/tmp/gate-state; mkdir -p "$FB" "$S"
 cat >"$FB/curl" <<'FAKE'
 #!/bin/sh
 n=$(( $(cat /tmp/gate-state/curls 2>/dev/null || echo 0) + 1 )); echo "$n" >/tmp/gate-state/curls
+echo "$*" >>/tmp/gate-state/curl-args
 [ -f /tmp/gate-state/up-at ] && [ "$n" -ge "$(cat /tmp/gate-state/up-at)" ]
 FAKE
 cat >"$FB/sleep" <<'FAKE'
@@ -259,7 +267,16 @@ gate() {  # gate <engine answers on request N, or ""> <panel open: yes|no> [engi
         printf '{\n    "volume": 30,\n    "screensaver_brightness": 5,\n    "brightness": %s\n}\n' "$SAVED_BL" \
             >/tmp/gate-home/.config/cardputerzero/config.json
     fi
+    # ENGINE_SOCKET=yes: the engine's socket exists (a real socket file; the
+    # stand-in curl still decides whether it "answers"). Otherwise the gate is
+    # pointed at a path with nothing there, whatever this container has.
+    rm -f /tmp/gate.sock
+    if [ "${ENGINE_SOCKET:-}" = yes ]; then
+        perl -MIO::Socket::UNIX -e 'IO::Socket::UNIX->new(Local => "/tmp/gate.sock", Listen => 1) or die' \
+            || python3 -c 'import socket; socket.socket(socket.AF_UNIX).bind("/tmp/gate.sock")'
+    fi
     HOME=/tmp/gate-home P4WNP1_GATE_FB=/tmp/gate-fb P4WNP1_GATE_BACKLIGHT=/tmp/gate-bl \
+        P4WNP1_GATE_SOCKET=/tmp/gate.sock \
         PATH="$FB:$PATH" "$G" >"$S/out" 2>&1
     echo $? >"$S/rc"
 }
@@ -270,6 +287,18 @@ check "...cancelling the launcher's start first"  '[ "$(line "--user stop APPLau
 no    "...without waiting"                        '[ -e $S/sleeps ]'
 no    "...or asking systemd about the engine"     'grep -q "P4wnP1.service" $S/calls'
 check "...after asking about this user's panel by exact name" 'grep -qx -- "-x -u $(id -u) p4wnp1_panel" $S/pgrep-args'
+no    "...and, with no socket there, asks port 8000 as an older engine needs" 'grep -q -- "--unix-socket" $S/curl-args || ! grep -q "http://127.0.0.1:8000/" $S/curl-args'
+# The engine's unix socket: where only the engine can be. With it there the
+# gate must ask THERE and nowhere else -- port 8000 answers for anyone.
+ENGINE_SOCKET=yes gate 1 no
+check "engine socket there: the gate asks on the socket" 'grep -q -- "--unix-socket /tmp/gate.sock http://localhost/api/v1/rpc" $S/curl-args'
+no    "...and never on port 8000"                 'grep -q "127.0.0.1" $S/curl-args'
+check "...and opens the panel"                    'grep -qx -- "--user start p4wnp1_panel.service" $S/calls'
+no    "...counting any HTTP answer, 401 included (no -f)" 'grep -q -- "-s*f" $S/curl-args'
+ENGINE_SOCKET=yes gate "" no
+check "socket there but silent: the launcher is left alone, after 10 tries" '[ "$(cat $S/curls)" -eq 10 ] && ! grep -q "p4wnp1_panel.service" $S/calls'
+no    "...without once trying port 8000"          'grep -q "127.0.0.1" $S/curl-args'
+check "the gate's socket is the one the engine makes" 'grep -q "ENGINE_SOCKET=\${P4WNP1_GATE_SOCKET:-$(cat /usr/lib/p4wnp1-aloa/api-socket)}" $G'
 gate 5 no
 check "engine up on the 5th try: it waited, then opened it" '[ "$(wc -l <$S/sleeps)" -eq 4 ] && grep -qx -- "--user start p4wnp1_panel.service" $S/calls'
 check "...in half-second steps"                   '[ "$(sort -u $S/sleeps)" = 0.5 ]'

@@ -116,7 +116,11 @@ BACKSTOP_UNIT=p4wnp1-sharehotspot-backstop
 CONF=/etc/p4wnp1/sharehotspot.conf
 SSID=""
 PSK=""
-ENGINE_URL="http://127.0.0.1:8000/api/v1/rpc/GetWiFiState"
+# The engine is asked on its unix socket, never on port 8000. The port is
+# unprivileged: while the engine is down any local process can hold it, and
+# what it answered here became the name and key root's hostapd broadcast. Only
+# root can put a socket in this directory (the engine's service/api_socket.go).
+ENGINE_SOCKET=/run/p4wnp1-engine/api.sock
 ENGINE_TOKEN=/run/p4wnp1/local.token
 # DNS servers handed to clients. We run DHCP-only (no local resolver -- the box
 # already has system/engine dnsmasq instances on :53) and let clients resolve
@@ -147,26 +151,79 @@ log() { logger -t p4wnp1-sharehotspot "$*" 2>/dev/null; echo "$*"; }
 
 engine_ap_identity() {
     # Print the engine's stored AP SSID and PSK, one per line. Needs root: the
-    # bearer token is root-only. No proxy (this is loopback) and no redirects
-    # (a redirect would carry the token somewhere else). A newline, CR or NUL in
-    # either value is refused: both end up as lines in hostapd.conf.
-    python3 -I - "$ENGINE_URL" "$ENGINE_TOKEN" <<'PY'
-import json, sys, urllib.request
-url, token_path = sys.argv[1], sys.argv[2]
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
+    # bearer token is root-only.
+    #
+    # The engine is believed only where nobody else can be: a socket owned by
+    # root, in a directory owned by root that nobody else can write, under a
+    # parent the same, and -- once connected, before the token is written --
+    # a peer the kernel says is root. There is no fallback to a port. Exit 5
+    # means the socket is there but is not the engine's.
+    #
+    # http.client follows no redirects and uses no proxy. A newline, CR or NUL
+    # in either value is refused: both end up as lines in hostapd.conf.
+    python3 -I - "$ENGINE_SOCKET" "$ENGINE_TOKEN" <<'PY'
+import http.client, json, os, socket, stat, struct, sys
+sock_path, token_path = sys.argv[1], sys.argv[2]
+
+def roots_alone(st):
+    return st.st_uid == 0 and not st.st_mode & 0o022
+
+def engine_socket(path):
+    """0 if path is the engine's socket, 3 if it is not there, 5 if not root's."""
+    if not os.path.isabs(path):
+        return 5
+    directory = os.path.dirname(path)
+    try:
+        s = os.lstat(path)
+    except OSError:
+        return 3
+    try:
+        d, parent = os.lstat(directory), os.lstat(os.path.dirname(directory))
+    except OSError:
+        return 5
+    if not (stat.S_ISDIR(parent.st_mode) and roots_alone(parent)):
+        return 5
+    if not (stat.S_ISDIR(d.st_mode) and roots_alone(d)):
+        return 5
+    if not (stat.S_ISSOCK(s.st_mode) and s.st_uid == 0):
+        return 5
+    return 0
+
+class NotTheEngine(Exception):
+    pass
+
+class EngineConnection(http.client.HTTPConnection):
+    def connect(self):
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(self.timeout)
+        try:
+            s.connect(sock_path)
+            cred = s.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("3i"))
+            if struct.unpack("3i", cred)[1] != 0:
+                raise NotTheEngine()
+        except BaseException:
+            s.close()
+            raise
+        self.sock = s
+
+rc = engine_socket(sock_path)
+if rc:
+    sys.exit(rc)
 try:
     with open(token_path) as f:
         token = f.read().strip()
 except OSError:
     sys.exit(2)
-req = urllib.request.Request(url, data=b"null", method="POST", headers={
-    "Content-Type": "application/json", "Authorization": "Bearer " + token})
-opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
 try:
-    with opener.open(req, timeout=5) as resp:
-        doc = json.load(resp)
+    conn = EngineConnection("localhost", timeout=5)
+    conn.request("POST", "/api/v1/rpc/GetWiFiState", body=b"null", headers={
+        "Content-Type": "application/json", "Authorization": "Bearer " + token})
+    resp = conn.getresponse()
+    if resp.status != 200:
+        sys.exit(3)
+    doc = json.loads(resp.read(1 << 20))
+except NotTheEngine:
+    sys.exit(5)
 except Exception:
     sys.exit(3)
 ap = ((doc.get("currentSettings") or {}).get("ap_BSS") or {}) if isinstance(doc, dict) else {}
@@ -182,7 +239,11 @@ load_identity() {
     # Fill SSID/PSK from the engine unless CONF already set both.
     [ -n "$SSID" ] && [ -n "$PSK" ] && return 0
     ident="$(engine_ap_identity)" || {
-        log "refusing to start: could not read the engine's AP name and passphrase (is P4wnP1.service running?)"
+        if [ "$?" -eq 5 ]; then
+            log "refusing to start: $ENGINE_SOCKET is not the engine's (not root's, or its directory is writable by others)"
+        else
+            log "refusing to start: could not read the engine's AP name and passphrase (is P4wnP1.service running?)"
+        fi
         return 1
     }
     [ -n "$SSID" ] || SSID="$(printf '%s\n' "$ident" | sed -n 1p)"

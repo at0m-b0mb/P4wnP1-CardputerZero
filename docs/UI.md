@@ -91,8 +91,8 @@ bar, and a dark keycap could not stand out on true black until it had a light ed
 
 - **Title bar.** The page's name in the serif; the rank of eight beside it at a fixed x, so Tab moves only the
   light; then Wi-Fi, Ethernet, battery and time. A gold hairline is the bar's foot: the edge of the board.
-- **Status.** The clock and the serif headline ("Service up"), the service's address in mono on the right;
-  then five rows, each a caption and a value (USB, Target, Wi-Fi, Address in mono, Jobs). When the reading is
+- **Status.** The clock and the serif headline ("Service up"); on the right, in mono, where the panel is
+  talking: "engine socket", or for an engine older than 0.9.5 "port 8000, not verified". Then five rows, each a caption and a value (USB, Target, Wi-Fi, Address in mono, Jobs). When the reading is
   not current every value dims, because they are last-known. The foot names the lit icon in brass and shows
   the two keys of the whole app.
 - **Cable.** "ENDPOINTS", the rank of seven (spent squares gold, the count in the serif on the right), then the

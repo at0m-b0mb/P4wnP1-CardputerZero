@@ -34,8 +34,8 @@ no()   { if eval "$2" >/dev/null 2>&1; then bad "$1"; else ok "$1"; fi; }
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq >/dev/null 2>&1
-apt-get install -y -qq --no-install-recommends iptables iproute2 procps kmod >/dev/null 2>&1 \
-    || { echo "could not install iptables/iproute2/procps" >&2; exit 2; }
+apt-get install -y -qq --no-install-recommends iptables iproute2 procps kmod python3 >/dev/null 2>&1 \
+    || { echo "could not install iptables/iproute2/procps/python3" >&2; exit 2; }
 
 install -m 0755 /src/share-hotspot /usr/lib/share-hotspot
 H=/usr/lib/share-hotspot
@@ -180,6 +180,147 @@ check "flag still there"                     '[ -e "$FLAG" ]'
 no    "a bad argument is refused"            '"$H" sharing maybe'
 check "and changes nothing"                  '[ -e "$FLAG" ]'
 check "flag is world-readable, root-owned"   '[ "$(stat -c %U "$FLAG")" = root ] && [ -r "$FLAG" ]'
+
+echo "--- who the hotspot's name and key come from"
+# With no CONF the script asks the engine, as root, sending root's token, and
+# what comes back goes into hostapd.conf. It used to ask 127.0.0.1:8000. That
+# port is unprivileged: while the engine is down any local process can hold it,
+# and it then chose the name and the key root's hostapd broadcast. Now the
+# engine is asked on a unix socket only root can make, and only believed there.
+#
+# Every refusal below is checked twice: `up` fails, AND the impostor's log is
+# empty -- root's token never left. And each check that could pass for the
+# wrong reason has a control: a copy of the script with that one check taken
+# out must ACCEPT the impostor, or the check is not what is refusing it.
+rm -f /etc/p4wnp1/sharehotspot.conf "$FLAG"
+mkdir -p /run/p4wnp1 && ( umask 077; echo root-token-for-the-test > /run/p4wnp1/local.token )
+SOCK=/run/p4wnp1-engine/api.sock
+L=/run/hs-logs; mkdir -p "$L" && /bin/chmod 1777 "$L"
+cat > /tmp/fake_engine.py <<'EOF'
+# fake_engine.py <unix|tcp> <path|port> <ssid> <log>: answers every request
+# with an AP identity named <ssid>, and logs each request with its token.
+import json, os, socketserver, sys
+from http.server import BaseHTTPRequestHandler
+kind, where, ssid, log = sys.argv[1:5]
+class H(BaseHTTPRequestHandler):
+    def address_string(self): return "peer"
+    def log_message(self, *a): pass
+    def do_POST(self):
+        self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        with open(log, "a") as f:
+            f.write(self.path + " " + self.headers.get("Authorization", "-") + "\n")
+        body = json.dumps({"currentSettings": {"ap_BSS": {"SSID": ssid, "PSK": "passphrase-of-" + ssid}}}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    do_GET = do_POST
+if kind == "unix":
+    if os.path.lexists(where): os.unlink(where)
+    srv = socketserver.UnixStreamServer(where, H)
+else:
+    socketserver.TCPServer.allow_reuse_address = True
+    srv = socketserver.TCPServer(("127.0.0.1", int(where)), H)
+open(log + ".ready", "w").close()
+srv.serve_forever()
+EOF
+/bin/chmod 0644 /tmp/fake_engine.py
+AS_NOBODY="setpriv --reuid=65534 --regid=65534 --clear-groups"
+start_fake() {  # start_fake <root|nobody> <unix|tcp> <path|port> <ssid> <log>; the pid is left in FAKE
+    rm -f "$5" "$5.ready"
+    if [ "$1" = root ]; then python3 -I /tmp/fake_engine.py "$2" "$3" "$4" "$5" >/dev/null 2>&1 &
+    else $AS_NOBODY python3 -I /tmp/fake_engine.py "$2" "$3" "$4" "$5" >/dev/null 2>&1 &
+    fi
+    FAKE=$!
+    for _ in $(seq 1 50); do [ -e "$5.ready" ] && return 0; sleep 0.1; done
+    echo "the stand-in engine ($4) never started" >&2; return 1
+}
+stop_fake()  { kill "$1" 2>/dev/null; wait "$1" 2>/dev/null; rm -rf /run/p4wnp1-engine /run/hs-nobody; }
+asked()      { [ -s "$1" ]; }
+conf_ssid()  { sed -n 's/^ssid=//p' /run/p4wnp1_panel/sharehotspot-hostapd.conf 2>/dev/null; }
+up_out()     { timeout 60 "$1" up >/tmp/up.out 2>&1; }
+
+# The impostor: an ordinary user's process on the port the script used to ask.
+start_fake nobody tcp 8000 EvilPort "$L/port.log"; SQUATTER=$FAKE
+check "control: the impostor on port 8000 is really answering" \
+    'python3 -I -c "import urllib.request,sys; sys.exit(0 if b\"EvilPort\" in urllib.request.urlopen(urllib.request.Request(\"http://127.0.0.1:8000/x\", data=b\"null\"), timeout=5).read() else 1)"'
+rm -f "$L/port.log"
+
+echo "  - the real engine: root's socket in root's directory"
+mkdir -m 0755 /run/p4wnp1-engine
+start_fake root unix "$SOCK" RealNet "$L/real.log"; REAL=$FAKE; /bin/chmod 0666 "$SOCK"
+check "up succeeds"                             'up_out "$H"'
+check "the hotspot has the engine's name"       '[ "$(conf_ssid)" = RealNet ]'
+check "...and the engine's key"                 'grep -qx "wpa_passphrase=passphrase-of-RealNet" /run/p4wnp1_panel/sharehotspot-hostapd.conf'
+check "the engine was asked on its socket, with root's token" 'grep -qx "/api/v1/rpc/GetWiFiState Bearer root-token-for-the-test" "$L/real.log"'
+no    "the process on port 8000 was never asked" 'asked "$L/port.log"'
+check "down succeeds"                           'timeout 20 "$H" down'
+stop_fake "$REAL"
+
+echo "  - the engine is down: no socket, and something else holds port 8000"
+mkdir -m 0755 /run/p4wnp1-engine
+no    "up refuses"                              'up_out "$H"'
+check "...saying the engine could not be read"  'grep -q "could not read the engine" /tmp/up.out'
+no    "the process on port 8000 was never asked" 'asked "$L/port.log"'
+no    "no hostapd conf was written"             '[ -e /run/p4wnp1_panel/sharehotspot-hostapd.conf ]'
+rm -rf /run/p4wnp1-engine
+
+echo "  - a directory an ordinary user owns, with their socket in it"
+install -d -o 65534 -g 65534 -m 0755 /run/p4wnp1-engine
+start_fake nobody unix "$SOCK" EvilDir "$L/dir.log"; EVIL=$FAKE
+no    "up refuses"                              'up_out "$H"'
+check "...saying the socket is not the engine's" 'grep -q "is not the engine" /tmp/up.out'
+no    "root's token was never sent to it"       'asked "$L/dir.log"'
+stop_fake "$EVIL"
+
+echo "  - root's directory, but anyone may write it, and a user's socket in it"
+mkdir /run/p4wnp1-engine && /bin/chmod 0777 /run/p4wnp1-engine
+start_fake nobody unix "$SOCK" EvilLoose "$L/loose.log"; EVIL=$FAKE
+no    "up refuses"                              'up_out "$H"'
+no    "root's token was never sent to it"       'asked "$L/loose.log"'
+stop_fake "$EVIL"
+
+echo "  - the directory is a link to a user's directory"
+install -d -o 65534 -g 65534 -m 0755 /run/hs-nobody
+ln -s /run/hs-nobody /run/p4wnp1-engine
+start_fake nobody unix /run/hs-nobody/api.sock EvilLink "$L/link.log"; EVIL=$FAKE
+no    "up refuses"                              'up_out "$H"'
+no    "root's token was never sent to it"       'asked "$L/link.log"'
+kill "$EVIL" 2>/dev/null; wait "$EVIL" 2>/dev/null; rm -f /run/p4wnp1-engine; rm -rf /run/hs-nobody
+
+# Copies with one check removed, for the two cases only that check catches.
+sed 's/^rc = engine_socket(sock_path)$/rc = 0/' "$H" > /usr/lib/share-hotspot-nopath
+sed 's/if struct.unpack("3i", cred)\[1\] != 0:/if False:/' "$H" > /usr/lib/share-hotspot-nopeer
+/bin/chmod 0755 /usr/lib/share-hotspot-nopath /usr/lib/share-hotspot-nopeer
+no    "control: the copies really differ from the script" 'cmp -s "$H" /usr/lib/share-hotspot-nopath || cmp -s "$H" /usr/lib/share-hotspot-nopeer'
+
+echo "  - root's directory and a root listener, but the socket file is a user's"
+mkdir -m 0755 /run/p4wnp1-engine
+start_fake root unix "$SOCK" EvilOwner "$L/owner.log"; EVIL=$FAKE; chown 65534:65534 "$SOCK"; /bin/chmod 0666 "$SOCK"
+no    "up refuses"                              'up_out "$H"'
+no    "root's token was never sent to it"       'asked "$L/owner.log"'
+check "control: without the ownership check it is believed" 'up_out /usr/lib/share-hotspot-nopath && [ "$(conf_ssid)" = EvilOwner ]'
+timeout 20 "$H" down >/dev/null 2>&1
+stop_fake "$EVIL"
+
+echo "  - everything on disk is root's, but the process listening is a user's"
+# The user binds the socket in a directory of their own; root then moves it
+# into place and takes ownership of the file. lstat now sees nothing wrong.
+# Only the kernel's word for the peer (SO_PEERCRED) tells them apart.
+install -d -o 65534 -g 65534 -m 0755 /run/hs-nobody
+start_fake nobody unix /run/hs-nobody/api.sock EvilPeer "$L/peer.log"; EVIL=$FAKE
+mkdir -m 0755 /run/p4wnp1-engine && mv /run/hs-nobody/api.sock "$SOCK" && chown 0:0 "$SOCK" && /bin/chmod 0666 "$SOCK"
+check "the disk looks right: root's directory, root's socket" '[ "$(stat -c "%u %a" /run/p4wnp1-engine)" = "0 755" ] && [ "$(stat -c "%u %F" "$SOCK")" = "0 socket" ]'
+no    "up refuses"                              'up_out "$H"'
+check "...saying the socket is not the engine's" 'grep -q "is not the engine" /tmp/up.out'
+no    "root's token was never sent to it"       'asked "$L/peer.log"'
+check "control: without the peer check it is believed" 'up_out /usr/lib/share-hotspot-nopeer && [ "$(conf_ssid)" = EvilPeer ]'
+timeout 20 "$H" down >/dev/null 2>&1
+stop_fake "$EVIL"
+
+no    "through all of it, the process on port 8000 was never asked" 'asked "$L/port.log"'
+kill "$SQUATTER" 2>/dev/null; wait "$SQUATTER" 2>/dev/null
 
 echo
 printf -- '---- %d passed, %d failed ----\n' "$PASS" "$FAIL"

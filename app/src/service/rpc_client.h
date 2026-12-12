@@ -11,11 +11,18 @@
  * The token is the service's own local credential, written to
  * /run/p4wnp1/local.token -- the same mechanism its CLI and OLED client use,
  * so the panel needs no credential of its own and stores none.
+ *
+ * WHERE THE REQUEST GOES is not this file's decision: engine_endpoint.h makes
+ * it. When that says "the engine's socket", the request travels over the unix
+ * socket and the token is written only after the kernel has said root is on
+ * the other end. When it says "refused", nothing is opened and nothing is
+ * sent, the token least of all.
  */
 
 #pragma once
 
 #include "catalog.h"
+#include "engine_endpoint.h"
 #include "status_parse.h"
 
 #include <string>
@@ -72,6 +79,11 @@ std::string bluetooth_address_text(const std::string& encoded);
 
 class RpcClient {
 public:
+    // What the panel uses: service::engine_endpoint() decides where.
+    RpcClient(EngineEndpoint endpoint, std::string token_path);
+
+    // A URL, taken as given and checked by nothing. The host tests point this
+    // at their stand-in; no screen uses it.
     RpcClient(std::string base_url, std::string token_path);
 
     // One unary call. A non-2xx answer is still "the server answered": ok is
@@ -282,7 +294,7 @@ public:
     ActionOutcome deploy_stored_trigger_action_sets(const std::string& name);
     ActionOutcome delete_stored_trigger_action_sets(const std::string& name);
 
-    const std::string& base_url() const { return base_url_; }
+    const EngineEndpoint& endpoint() const { return endpoint_; }
     void set_timeout_ms(long ms) { timeout_ms_ = ms; }
 
 private:
@@ -299,7 +311,7 @@ private:
                              const std::string& name,
                              const char* fallback);
 
-    std::string base_url_;
+    EngineEndpoint endpoint_;
     std::string token_path_;
     std::string token_;
     long timeout_ms_ = 2000;

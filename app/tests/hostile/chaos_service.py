@@ -3,16 +3,17 @@
 # SPDX-License-Identifier: GPL-3.0-only
 #
 # A hostile stand-in for the engine, for ../../../test-hostile.sh. It listens
-# on 127.0.0.1 only. Every reply is chosen at random, from a seed, out of the
+# on 127.0.0.1 only, or on a unix socket. Every reply is chosen at random, from a seed, out of the
 # shapes a broken engine -- or whatever else has taken its port -- could send:
 # the right shape with hostile contents, the wrong types, and broken
 # transport. Nothing here acts on anything it is asked to do.
 #
-#   chaos_service.py <port> <seed> [mix|shaped|types|transport|refuse]
-import json, random, sys, socket, threading, time
+#   chaos_service.py <port | unix:PATH> <seed> [mix|shaped|types|transport|refuse]
+import json, random, sys, socket, socketserver, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-PORT = int(sys.argv[1]); SEED = int(sys.argv[2]); MODE = sys.argv[3] if len(sys.argv) > 3 else "mix"
+UNIX = sys.argv[1][5:] if sys.argv[1].startswith("unix:") else None
+PORT = 0 if UNIX else int(sys.argv[1]); SEED = int(sys.argv[2]); MODE = sys.argv[3] if len(sys.argv) > 3 else "mix"
 rng = random.Random(SEED)
 lock = threading.Lock()
 stats = {}
@@ -109,7 +110,7 @@ def raw_for(method):
     if k == 3: return 200, {}, b'{"msgArray":[' + b'"x",' * 300000 + b'"x"]}', None   # > 1 MB cap
     if k == 4: return 200, {}, b"\xff\xfe\x00\x80garbage\x00\x00", None
     if k == 5: return 200, {}, b'{"msg":"\xc3\x28 \xf0\x90"}', None                   # invalid UTF-8 in a string
-    if k == 6: return 302, {"Location": "http://127.0.0.1:%d/api/v1/rpc/Shutdown" % PORT}, b"", None
+    if k == 6: return 302, {"Location": "http://127.0.0.1:%d/api/v1/rpc/Shutdown" % (PORT or 8000)}, b"", None
     if k == 7: return 200, {}, good, "short-length"                                   # lies about Content-Length
     if k == 8: return 200, {}, good, "hangup"                                         # headers then nothing
     if k == 9: return 200, {}, b'{"Name":"' + b"N" * 200000 + b'"}', None
@@ -143,7 +144,15 @@ class H(BaseHTTPRequestHandler):
         except Exception:
             self.close_connection = True
 
-srv = ThreadingHTTPServer(("127.0.0.1", PORT), H)
+class UnixServer(ThreadingHTTPServer):
+    address_family = socket.AF_UNIX
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self); self.server_name = "localhost"; self.server_port = 0
+    def get_request(self):
+        request, _ = self.socket.accept()
+        return request, ("unix", 0)
+
+srv = UnixServer(UNIX, H) if UNIX else ThreadingHTTPServer(("127.0.0.1", PORT), H)
 srv.daemon_threads = True
-print("chaos ready", PORT, SEED, MODE, flush=True)
+print("chaos ready", UNIX or PORT, SEED, MODE, flush=True)
 srv.serve_forever()

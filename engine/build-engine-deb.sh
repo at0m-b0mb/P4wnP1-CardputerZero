@@ -209,6 +209,33 @@ install -m 0644 "$PS/p4wnp1-panel.tmpfiles" "$ROOT/usr/lib/tmpfiles.d/p4wnp1-pan
 install -m 0644 "$PS/nm-unmanaged.conf" "$ROOT/usr/lib/NetworkManager/conf.d/90-p4wnp1-unmanaged.conf"
 install -m 0644 "$PS/60-p4wnp1-panel.rules" "$ROOT/usr/share/polkit-1/rules.d/60-p4wnp1-panel.rules"
 
+# The marker that says "this engine answers on its unix socket".
+#
+# The panel reaches the engine on /run/p4wnp1-engine/api.sock, which only root
+# can create, and must never fall back to port 8000 when the socket is missing:
+# the socket is missing exactly when the engine is down, which is when another
+# process can hold the port. So the panel needs to know, WHILE THE ENGINE IS
+# DOWN, whether a socket is to be expected at all. This file is that answer: it
+# is root's, it is here whenever this package is, and nothing unprivileged can
+# remove it. An engine from before the socket has no marker, and the panel
+# talks to it on the port as it always did.
+#
+# It is shipped only with a binary that really has the socket, checked in the
+# binary itself. Without that check a bundle from before the socket would be
+# packaged with the marker, every panel would refuse the port, and nothing
+# would answer on the socket. The hotspot helper in this tree asks on the
+# socket only, so such a bundle cannot be packaged with it at all.
+API_SOCKET=/run/p4wnp1-engine/api.sock
+if LC_ALL=C grep -q -a -F "$API_SOCKET" "$SRC/bin/P4wnP1_service"; then
+    printf '%s\n' "$API_SOCKET" > "$ROOT/usr/lib/p4wnp1-aloa/api-socket"
+    chmod 0644 "$ROOT/usr/lib/p4wnp1-aloa/api-socket"
+else
+    die "this bundle's engine ($BVER) has no API socket ($API_SOCKET).
+The hotspot helper and the panel in this tree reach the engine only through
+that socket, so they cannot be packaged with it. Use an engine bundle of
+v0.9.5 or later."
+fi
+
 install -m 0644 "$HERE/README.md" "$ROOT/usr/share/doc/p4wnp1-aloa/README.md"
 
 for s in postinst prerm postrm; do

@@ -5,7 +5,6 @@
  */
 
 #include "jobs_screen.h"
-#include "dev_env.h"
 
 #include "asset_manager.h"
 #include "bindings.h"
@@ -29,13 +28,6 @@
 
 namespace screen {
 namespace {
-
-std::string api_base() {
-    if (const char* v = dev_getenv("P4WNP1_API")) {
-        return v;
-    }
-    return "http://127.0.0.1:8000";
-}
 
 std::string token_path() {
     return service::default_token_path();
@@ -170,7 +162,7 @@ void confirm_deploy_tas(viewmodel::BaseViewModel& view_model) {
     }
     const std::string name = g_armed_tas;
     g_armed_tas.clear();
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     client.set_timeout_ms(4000);
     const service::ActionOutcome out = client.deploy_stored_trigger_action_sets(name);
     g_message = out.ok ? "Applied trigger set: " + name : out.error;
@@ -188,7 +180,7 @@ void confirm_delete_tas(viewmodel::BaseViewModel& view_model) {
     }
     const std::string name = g_armed_tas;
     g_armed_tas.clear();
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     client.set_timeout_ms(4000);
     const service::ActionOutcome out = client.delete_stored_trigger_action_sets(name);
     g_message = out.ok ? "Deleted: " + name : out.error;
@@ -202,7 +194,7 @@ void confirm_delete_tas(viewmodel::BaseViewModel& view_model) {
 }
 
 void cancel_all_jobs(viewmodel::BaseViewModel& view_model) {
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     client.set_timeout_ms(4000);
     const bool stopped = client.cancel_all_jobs();
     g_message = stopped ? "Stopped. Nothing is typing now."
@@ -245,7 +237,7 @@ void JobsScreen::state_changed(lv_observer_t* observer, lv_subject_t*) {
 }
 
 void JobsScreen::poll() {
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     client.set_timeout_ms(service::poll_timeout_ms(g_misses, kJobsTimeoutMs));
 
     const service::JobIds ids = client.running_job_ids();

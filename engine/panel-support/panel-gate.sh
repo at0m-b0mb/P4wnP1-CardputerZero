@@ -42,6 +42,9 @@ WRAPPER=/usr/lib/p4wnp1_panel/launch
 # can do nothing the user cannot.
 BACKLIGHT=${P4WNP1_GATE_BACKLIGHT:-/sys/class/backlight/backlight}
 FB=${P4WNP1_GATE_FB:-/dev/fb0}
+# Where the engine answers callers on this device: a unix socket in a
+# directory only root can write (the engine's service/api_socket.go).
+ENGINE_SOCKET=${P4WNP1_GATE_SOCKET:-/run/p4wnp1-engine/api.sock}
 
 # The saved brightness, or the maximum when none is saved, as APPLaunch's
 # restore_startup_backlight() does. Best effort: a screen at the boot default
@@ -79,8 +82,26 @@ if [ ! -x "$WRAPPER" ] || [ ! -x /usr/bin/p4wnp1_panel ]; then
     exit 0
 fi
 
+# Is the engine answering? Asked on its socket, where only the engine can be.
+# Any HTTP answer counts: the socket serves the API alone, which says 401 to a
+# caller with no token, so there is no -f here. No token is sent and nothing
+# is read from the answer; this decides only whether to open the panel, and
+# the panel checks the socket for itself before it says anything.
+#
+# With no socket there, port 8000 is asked as before. That is an engine from
+# before the socket, or one that could not make it; either way the panel is
+# what tells the owner, so it should open.
+engine_answers() {
+    if [ -S "$ENGINE_SOCKET" ]; then
+        curl -s -o /dev/null --connect-timeout 1 --max-time 1 \
+            --unix-socket "$ENGINE_SOCKET" http://localhost/api/v1/rpc 2>/dev/null
+        return
+    fi
+    curl -sf --connect-timeout 1 --max-time 1 http://127.0.0.1:8000/ >/dev/null 2>&1
+}
+
 tries=0
-until curl -sf --connect-timeout 1 --max-time 1 http://127.0.0.1:8000/ >/dev/null 2>&1; do
+until engine_answers; do
     tries=$((tries + 1))
     if [ "$tries" -eq 1 ]; then
         # Waiting holds the launcher, so wait only for an engine that is

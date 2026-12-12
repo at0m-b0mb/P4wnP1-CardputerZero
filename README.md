@@ -10,7 +10,7 @@
   <a href="LICENSE"><img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0--only-8A6A1F"></a>
   <img alt="Target" src="https://img.shields.io/badge/target-CardputerZero%20%C2%B7%20aarch64-1A1713">
   <img alt="Package" src="https://img.shields.io/badge/package-p4wnp1--panel.deb-1A1713">
-  <img alt="Tests" src="https://img.shields.io/badge/host%20suites-20%20passing-2E6F4E">
+  <img alt="Tests" src="https://img.shields.io/badge/host%20suites-21%20passing-2E6F4E">
   <img alt="Hardware" src="https://img.shields.io/badge/on%20device-verified%20%C2%B7%20USB%20enumerates-8A6A1F">
 </p>
 
@@ -283,7 +283,7 @@ what cannot.
 ## Building
 
 ```bash
-./run-tests.sh      # twenty host suites, none needing hardware
+./run-tests.sh      # twenty-one host suites, none needing hardware
 ./build-deb.sh      # the arm64 .deb, built natively in a Debian container
 ./test-install.sh   # install it, inspect it, remove it, purge it
 ./test-hostile.sh   # the panel, under sanitizers, against an engine that misbehaves
@@ -299,7 +299,8 @@ what cannot.
 | `test_status_parse` | the service's reply shapes |
 | `test_freshness` | that a reading is never shown as current once it stops being so |
 | `test_catalog` | stored items and jobs, and that "none" never masquerades as "could not ask" |
-| `test_rpc_integration` | the real client over a real socket, against `fake_service.py` |
+| `test_rpc_integration` | the real client against `fake_service.py`, on a TCP port and again over a unix socket; and that a listener which is not the engine is sent nothing |
+| `test_socket_trust` | which socket is the engine's: who owns it and its folders, who is listening, and that a missing socket never means "use the port" |
 | `test_keymap` | that every evdev code maps to the correct LVGL key |
 | `test_application_config` | TOML load/save round-trip for panel preferences |
 | `test_creds_source` | token and credential file parsing |
@@ -308,13 +309,29 @@ what cannot.
 | `test_usb_link` | USB link state detection from gadget sysfs |
 | `test_child_proc` | that the sudo password is wiped once handed over, and that the installer's helper cannot flood the panel |
 
-**The panel treats what it reads as hostile.** The engine answers on an unprivileged loopback
-port, so whatever holds that port is what the panel is talking to. Every reply is therefore
-bounded before it reaches a screen: text to 256 bytes, lists to 1024 entries, nesting to 24
+**The panel checks who it is talking to.** Port 8000 is unprivileged: while the engine is down,
+any program on the device can hold it and answer as the engine. From engine 0.9.5 the panel
+does not use that port. The engine listens on a unix socket in a folder only root can write,
+and before each call the panel checks that the socket and its folders are root's and asks the
+kernel who is listening. Only then is the request, and the token in it, written. If that
+engine's socket is missing or fails a check, the panel talks to nothing and says so; it does
+not fall back to the port, because the socket is missing exactly when the port can be
+somebody else's. An engine older than 0.9.5 has no socket and is still reached on port 8000;
+Status then reads `127.0.0.1:8000, not verified`, and the Update card offers the newer engine.
+
+What this does not cover: a program running as the same user as the panel. It can read the
+panel's token, draw on the screen and drive the mirror socket, with or without the engine's
+socket. The web console and the engine's command-line client still use their ports as before.
+
+**The panel treats what it reads as hostile.** Checking who answers does not make the answer
+well-formed, and an old engine is still reached on a port anything can hold. Every reply is
+therefore bounded before it reaches a screen: text to 256 bytes, lists to 1024 entries, nesting to 24
 levels, names to what a file name can be. `./test-hostile.sh` builds the whole panel with
 AddressSanitizer and UBSan and walks its pages with random keys while a stand-in engine sends
-wrong types, megabyte strings and broken transport; it does the same to the mirror socket and
-to the installer's helper. A pass means no memory error, crash or hang on the inputs tried. It
+wrong types, megabyte strings and broken transport, on a TCP port and again behind the unix
+socket; it puts a stand-in that is not the engine on the socket and on port 8000 and counts
+what the panel sends it, which must be nothing; and it does the same kind of thing to the
+mirror socket and to the installer's helper. A pass means no memory error, crash or hang on the inputs tried. It
 is a test, not a proof.
 
 The simulator runs on macOS and Linux:
@@ -325,7 +342,11 @@ cmake --preset darwin-arm64 && cmake --build --preset darwin-arm64-dbg
 ```
 
 `P4WNP1_API` and `P4WNP1_TOKEN` point the panel at a service; `app/tests/fake_service.py`
-stands in for one while there is no device.
+stands in for one while there is no device. `P4WNP1_API` takes a URL, or `unix:/path/api.sock`
+for a stand-in on a unix socket (`fake_service.py --unix`), in which case `P4WNP1_ENGINE_UID`
+says which account that stand-in runs as. These are read by the simulator and the tests only:
+the device build compiles them out, so nothing in the panel's environment can say where the
+engine is.
 
 **The screenshots in this README were made by pressing the keys, not by faking the state they
 produce.** `P4WNP1_KEYS=down,enter,y` replays keystrokes through the same handler a real

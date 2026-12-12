@@ -5,7 +5,6 @@
  */
 
 #include "cable_screen.h"
-#include "dev_env.h"
 
 #include "asset_manager.h"
 #include "bindings.h"
@@ -43,13 +42,6 @@ constexpr int kColumnWidth = 150;
 constexpr int kRowPitch    = 15;
 
 // Mirrors the Status screen's resolution of where the service is.
-std::string api_base() {
-    if (const char* v = dev_getenv("P4WNP1_API")) {
-        return v;
-    }
-    return "http://127.0.0.1:8000";
-}
-
 std::string token_path() {
     return service::default_token_path();
 }
@@ -194,7 +186,7 @@ void deploy_selected(viewmodel::BaseViewModel& view_model) {
         }
     }
 
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     client.set_timeout_ms(8000);  // configfs teardown and rebuild is not instant
     service::UmsDisk empty;
     const service::UmsDisk* disk = chosen_disk();
@@ -269,7 +261,7 @@ void confirm_usb_preset(viewmodel::BaseViewModel& view_model) {
     }
 
     const std::string& name = g_usb_presets[static_cast<std::size_t>(g_preset_index)];
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     client.set_timeout_ms(8000);
     const service::ActionOutcome out = client.deploy_stored_usb_settings(name);
     g_last_error = out.error;
@@ -336,7 +328,7 @@ void CableScreen::poll() {
     if (view_model().deploy_state() != 0 || g_cable_action != CableAction::Compose) {
         return;
     }
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     // Short: this runs on the UI thread, and a stalled service must not make
     // the keys lag. A missed reading is simply tried again next time.
     client.set_timeout_ms(600);
@@ -397,7 +389,7 @@ void CableScreen::state_changed(lv_observer_t* observer, lv_subject_t*) {
 void CableScreen::build_content(lv_obj_t* content) {
     content_ = content;
 
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     client.set_timeout_ms(1500);
 
     // Two different kinds of reading live in this function, and only one of

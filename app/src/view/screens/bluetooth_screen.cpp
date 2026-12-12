@@ -5,7 +5,6 @@
  */
 
 #include "bluetooth_screen.h"
-#include "dev_env.h"
 
 #include "asset_manager.h"
 #include "bindings.h"
@@ -23,13 +22,6 @@
 
 namespace screen {
 namespace {
-
-std::string api_base() {
-    if (const char* v = dev_getenv("P4WNP1_API")) {
-        return v;
-    }
-    return "http://127.0.0.1:8000";
-}
 
 std::string token_path() {
     return service::default_token_path();
@@ -93,7 +85,7 @@ void confirm_bluetooth_action(viewmodel::BaseViewModel& view_model) {
         return;
     }
 
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     client.set_timeout_ms(6000);
 
     service::ActionOutcome out;
@@ -165,7 +157,7 @@ void BluetoothScreen::poll() {
     if (view_model().deploy_state() != 0) {
         return;
     }
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     client.set_timeout_ms(1200);
     refresh(client);
     clamp_cursor(view_model());
@@ -175,7 +167,7 @@ void BluetoothScreen::poll() {
 void BluetoothScreen::build_content(lv_obj_t* content) {
     content_ = content;
 
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     // Entering a page must not block on the engine. Tab rebuilds the screen,
     // and this fetch used to run while the key was still being handled. If
     // this page has been here before, draw last visit's data now and let the

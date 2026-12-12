@@ -5,7 +5,6 @@
  */
 
 #include "payloads_screen.h"
-#include "dev_env.h"
 
 #include "asset_manager.h"
 #include "bindings.h"
@@ -25,13 +24,6 @@
 
 namespace screen {
 namespace {
-
-std::string api_base() {
-    if (const char* v = dev_getenv("P4WNP1_API")) {
-        return v;
-    }
-    return "http://127.0.0.1:8000";
-}
 
 std::string token_path() {
     return service::default_token_path();
@@ -62,7 +54,7 @@ void run_selected_payload(viewmodel::BaseViewModel& view_model) {
         return;
     }
 
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     client.set_timeout_ms(6000);  // covers the start, never the script
     const service::RunOutcome out = client.run_payload(g_payloads[static_cast<std::size_t>(cursor)]);
 
@@ -97,7 +89,7 @@ void run_selected_payload(viewmodel::BaseViewModel& view_model) {
 }
 
 void cancel_all_payloads(viewmodel::BaseViewModel& view_model) {
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     client.set_timeout_ms(4000);
     // One call, not two: asking twice would both double the work and risk
     // the message and the state disagreeing about what happened.
@@ -140,7 +132,7 @@ void PayloadsScreen::state_changed(lv_observer_t* observer, lv_subject_t*) {
 void PayloadsScreen::build_content(lv_obj_t* content) {
     content_ = content;
 
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     // Entering a page must not block on the engine: Tab rebuilds the screen,
     // and these three calls used to run while the key was still being handled.
     // Everything they fill is a file-static that outlives the screen, so a

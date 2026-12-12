@@ -51,6 +51,20 @@ NetworkManager when a network mode is **armed** and starts it again on
 | `/usr/share/polkit-1/rules.d/60-p4wnp1-panel.rules` | lets the `sudo` group start/stop the hotspot unit and NetworkManager, start the two sharing settings and Uninstall, and stop the boot splash (`fb_load.service`), nothing else | no |
 | `/usr/lib/systemd/system/P4wnP1.service.d/50-p4wnp1-panel-handoff.conf` | re-runs the handoff on every engine start (each start mints a new token) | no |
 | `/usr/lib/tmpfiles.d/p4wnp1-panel.conf` | `/run/p4wnp1-panel`, where the panel records a NetworkManager borrow | no |
+| `/usr/lib/p4wnp1-aloa/api-socket` | a one-line marker: this engine answers local callers on `/run/p4wnp1-engine/api.sock`. While it is there the panel never asks port 8000 | no |
+| `/run/p4wnp1-engine/api.sock` | made by the running engine, in a directory only root can write (see below) | no (gone whenever the engine stops) |
+
+**How the panel and the hotspot helper know they are talking to the engine.**
+The web console is on port 8000, and so, once, were they. That port is
+unprivileged: while the engine is down, any program on the device can hold it
+and answer in the engine's place, and what it answered became the hotspot's
+name and key, or the join code on the panel. From engine 0.9.5 the JSON API
+also listens on `/run/p4wnp1-engine/api.sock`, in a directory the engine makes,
+owned by root and writable by nobody else. A caller checks that with `lstat`
+before it connects, and asks the kernel who is listening (`SO_PEERCRED`) before
+it sends its token. The hotspot helper asks there and nowhere else. The gate
+asks there, and on port 8000 only when no socket exists. Port 8000 itself is
+unchanged: the console, the CLI and older panels use it as before.
 
 **Why the panel's root half is in this package.** `p4wnp1-panel` goes through the
 CardputerZero app store, whose validator refuses any package that ships a root

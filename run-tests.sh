@@ -82,8 +82,21 @@ clang++ -std=c++17 -Wall -Wextra \
   src/app/application_config.cpp tests/test_application_config.cpp -o "$OUT/appcfg"
 run "application config" "$OUT/appcfg"
 
+# Built twice: once as the simulator and these suites are, and once as the
+# device is, with the test overrides compiled out. The second run checks that
+# the environment cannot then say where the engine is.
+clang++ -std=c++17 -Wall -Wextra \
+  src/service/socket_trust.cpp src/service/engine_endpoint.cpp \
+  tests/test_socket_trust.cpp -o "$OUT/socktrust"
+run "which socket is the engine's" "$OUT/socktrust"
+clang++ -std=c++17 -Wall -Wextra -DP4WNP1_DEV_OVERRIDES=0 \
+  src/service/socket_trust.cpp src/service/engine_endpoint.cpp \
+  tests/test_socket_trust.cpp -o "$OUT/socktrust-device"
+run "the engine's place, built as the device is" "$OUT/socktrust-device" device
+
 clang++ -std=c++17 -Wall -Wextra -I"$JSON" \
   src/service/status_parse.cpp src/service/catalog.cpp src/service/rpc_client.cpp src/service/script_names.cpp \
+  src/service/socket_trust.cpp src/service/engine_endpoint.cpp \
   tests/test_rpc_integration.cpp \
   -lcurl -o "$OUT/rpc"
 printf 'test-token-not-a-real-credential' > "$OUT/good.token"
@@ -105,11 +118,36 @@ else
   done
   if [ $ready -eq 1 ]; then
     run "rpc against the fake service" "$OUT/rpc" http://127.0.0.1:8099 "$OUT/good.token" "$OUT/bad.token"
+
+    # The same suite again over a unix socket, as the engine's own socket is
+    # reached, plus the cases only that transport has: who is on the other
+    # end. The fake on 8099 stays up for those. It plays whatever holds the
+    # engine's port, and counts what it is sent.
+    #
+    # A socket path has about a hundred bytes to live in, and macOS puts
+    # mktemp's folders deep; /tmp is short on both systems.
+    SOCKDIR=$(mktemp -d /tmp/p4rpc.XXXXXX); mkdir "$SOCKDIR/engine"; chmod 755 "$SOCKDIR/engine"
+    SOCK=$SOCKDIR/engine/api.sock
+    python3 tests/fake_service.py --unix "$SOCK" >/dev/null 2>&1 & UFAKE=$!
+    uready=0
+    for _ in $(seq 1 100); do
+      if curl -s -o /dev/null --max-time 1 --unix-socket "$SOCK" http://localhost/api/v1/rpc; then uready=1; break; fi
+      sleep 0.1
+    done
+    if [ $uready -eq 1 ]; then
+      run "rpc against the fake service, over a unix socket" \
+        "$OUT/rpc" "unix:$SOCK" "$OUT/good.token" "$OUT/bad.token" http://127.0.0.1:8099
+    else
+      printf '\n=== rpc against the fake service, over a unix socket ===\nthe fake service never started listening on %s\n' "$SOCK"
+      fail=1
+    fi
+    kill $UFAKE 2>/dev/null; wait $UFAKE 2>/dev/null
+    rm -rf "$SOCKDIR"
   else
     printf '\n=== rpc against the fake service ===\nthe fake service never started listening on 8099\n'
     fail=1
   fi
-  kill $FAKE 2>/dev/null
+  kill $FAKE 2>/dev/null; wait $FAKE 2>/dev/null
 fi
 
 printf '\n%s\n' "$([ $fail -eq 0 ] && echo 'ALL SUITES PASS' || echo 'SUITE FAILURES')"

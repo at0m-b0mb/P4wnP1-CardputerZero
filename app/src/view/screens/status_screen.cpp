@@ -5,7 +5,6 @@
  */
 
 #include "status_screen.h"
-#include "dev_env.h"
 
 #include "asset_manager.h"
 #include "board.h"
@@ -27,24 +26,15 @@
 namespace screen {
 namespace {
 
-std::string api_base() {
-    if (const char* v = dev_getenv("P4WNP1_API")) {
-        return v;
-    }
-    return "http://127.0.0.1:8000";
-}
-
 std::string token_path() {
     return service::default_token_path();
 }
 
-std::string endpoint_label() {
-    std::string base = api_base();
-    const std::string scheme = "http://";
-    if (base.rfind(scheme, 0) == 0) {
-        base.erase(0, scheme.size());
-    }
-    return base;
+// Where the panel is talking and how far to believe it: the engine's own
+// socket, or an old engine's port with nothing checked.
+// Short, because it sits on the headline's row.
+std::string endpoint_stamp() {
+    return service::endpoint_stamp(service::engine_endpoint());
 }
 
 std::int64_t now_ms() {
@@ -147,7 +137,7 @@ void StatusScreen::refresh_link() {
 }
 
 void StatusScreen::poll() {
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     client.set_timeout_ms(service::poll_timeout_ms(g_misses, kStatusTimeoutMs));
     const service::StatusSnapshot fresh = client.fetch_status();
 
@@ -210,8 +200,21 @@ void StatusScreen::render() {
         board::text(content_, "Nothing here is measured.", t.note, p.text_secondary,
                     metric::kGutter, 30);
         board::rule(content_, metric::kGutter, 50, kScreenWidth - metric::kGutter * 2, p.border);
-        board::caption(content_, "Waiting for the service at", t, p, metric::kGutter, 58);
-        board::text(content_, endpoint_label().c_str(), t.mono, p.text, metric::kGutter, 72);
+        const service::EngineEndpoint where = service::engine_endpoint();
+        if (where.link == service::EngineLink::Refused) {
+            // This engine has a socket of its own and no trustworthy one is
+            // there. Port 8000 is not asked instead (engine_endpoint.h), so
+            // the page says what it is waiting for and why, in a sentence
+            // rather than as an address.
+            board::caption(content_, "Waiting for the engine's socket", t, p, metric::kGutter, 58);
+            board::text(content_, service::endpoint_label(where).c_str(), t.note, p.text,
+                        metric::kGutter, 72);
+        }
+        else {
+            board::caption(content_, "Waiting for the service at", t, p, metric::kGutter, 58);
+            board::text(content_, service::endpoint_label(where).c_str(), t.mono, p.text,
+                        metric::kGutter, 72);
+        }
         render_hint();
         return;
     }
@@ -232,7 +235,7 @@ void StatusScreen::render() {
     // reader to assume it is current.
     char stamp[32];
     if (live) {
-        std::snprintf(stamp, sizeof(stamp), "%s", endpoint_label().c_str());
+        std::snprintf(stamp, sizeof(stamp), "%s", endpoint_stamp().c_str());
     }
     else {
         char age[24];

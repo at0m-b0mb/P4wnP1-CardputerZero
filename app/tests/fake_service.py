@@ -7,8 +7,19 @@
 # can be exercised without a device, and so the request side is pinned too: it
 # rejects anything that is not a POST to /api/v1/rpc/<Method> carrying the
 # bearer token, and records what it was asked.
+#
+#   fake_service.py [port]        on 127.0.0.1, as an engine before 0.9.5 is reached
+#   fake_service.py --unix PATH   on a unix socket, as the engine's own socket is
+#
+# On a socket it runs as whoever started it, so the files are that account's:
+# a panel that expects root's (the device) refuses it, and one told to expect
+# this account (P4WNP1_ENGINE_UID, tests only) accepts it.
 
 import json
+import os
+import socket
+import socketserver
+import stat
 import sys
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -97,6 +108,9 @@ drop_next = set()      # methods whose next call is read and then hung up on,
 hostile_next = set()   # methods whose next answer is the right shape with
                        # contents no engine would send (see HOSTILE)
 header_names = []      # the header names of the last RPC call
+posts = {"posts": 0, "with_authorization": 0}  # every POST, authorised or not:
+                       # what a listener the panel must not talk to would count
+last_host = [None]     # the Host header of the last RPC call
 
 # What a broken engine, or whatever else is listening on its port, could put
 # in a well-formed answer. The panel has to come out of each with something it
@@ -170,6 +184,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, {"ok": True})
         elif self.path == "/__header_names":
             self._send(200, {"names": header_names})
+        elif self.path == "/__posts":
+            self._send(200, dict(posts, host=last_host[0]))
         elif self.path.startswith("/__refuse_method/"):
             rest = self.path[len("/__refuse_method/"):]
             method, _, message = rest.partition("/")
@@ -188,6 +204,10 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         header_names[:] = [name.lower() for name in self.headers.keys()]
+        posts["posts"] += 1
+        if self.headers.get("Authorization"):
+            posts["with_authorization"] += 1
+        last_host[0] = self.headers.get("Host")
         auth = self.headers.get("Authorization", "")
         if auth != f"Bearer {TOKEN}":
             self._send(401, {"error": "unauthorized"})
@@ -265,11 +285,38 @@ class Handler(BaseHTTPRequestHandler):
         self._send(200, REPLIES[method])
 
 
+class UnixHTTPServer(HTTPServer):
+    address_family = socket.AF_UNIX
+
+    def server_bind(self):
+        # HTTPServer.server_bind unpacks (host, port), which a path is not.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = "localhost"
+        self.server_port = 0
+
+    def get_request(self):
+        # A unix peer has no address; the handler expects a pair.
+        request, _ = self.socket.accept()
+        return request, ("unix", 0)
+
+
 def main():
-    port = int(sys.argv[1]) if len(sys.argv) > 1 else 8099
-    server = HTTPServer(("127.0.0.1", port), Handler)
+    if len(sys.argv) > 2 and sys.argv[1] == "--unix":
+        path = sys.argv[2]
+        # Only ever clear away an old socket of ours, never anything else.
+        try:
+            if stat.S_ISSOCK(os.lstat(path).st_mode):
+                os.unlink(path)
+        except FileNotFoundError:
+            pass
+        server = UnixHTTPServer(path, Handler)
+        where = f"unix socket {path}"
+    else:
+        port = int(sys.argv[1]) if len(sys.argv) > 1 else 8099
+        server = HTTPServer(("127.0.0.1", port), Handler)
+        where = f"127.0.0.1:{port}"
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    print(f"fake P4wnP1 service on 127.0.0.1:{port}", flush=True)
+    print(f"fake P4wnP1 service on {where}", flush=True)
     try:
         threading.Event().wait()
     except KeyboardInterrupt:

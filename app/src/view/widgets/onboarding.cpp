@@ -62,13 +62,6 @@ constexpr PageLine kPages[] = {
 static_assert(sizeof(kPages) / sizeof(kPages[0]) == model::kAppPageCount,
               "the walkthrough's page map must list every page");
 
-std::string api_base() {
-    if (const char* v = dev_getenv("P4WNP1_API")) {
-        return v;
-    }
-    return "http://127.0.0.1:8000";
-}
-
 // One "key over value" row, the walkthrough's only layout unit: a small grey
 // label, then the value in bold under it, cut with "..." at `width`.
 void add_row(lv_obj_t* parent, int x, int& y, int width, const char* key_text,
@@ -700,7 +693,7 @@ void Onboarding::render_hotspot(const lv_font_t* f_small, const lv_font_t* f_val
     std::string ssid;
     std::string psk;
     {
-        service::RpcClient client(api_base(), service::default_token_path());
+        service::RpcClient client(service::engine_endpoint(), service::default_token_path());
         client.set_timeout_ms(1200);
         const service::RpcClient::WifiInfo wifi = client.fetch_wifi_info();
         if (wifi.ok && !wifi.ap_psk.empty()) {

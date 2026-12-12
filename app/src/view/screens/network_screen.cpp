@@ -5,7 +5,6 @@
  */
 
 #include "network_screen.h"
-#include "dev_env.h"
 
 #include "asset_manager.h"
 #include "bindings.h"
@@ -28,13 +27,6 @@
 
 namespace screen {
 namespace {
-
-std::string api_base() {
-    if (const char* v = dev_getenv("P4WNP1_API")) {
-        return v;
-    }
-    return "http://127.0.0.1:8000";
-}
 
 std::string token_path() {
     return service::default_token_path();
@@ -150,7 +142,7 @@ void arm_network_apply(viewmodel::BaseViewModel& view_model) {
         // "startup", which most devices do not have, so the answer was an
         // engine error about a template nobody had mentioned. Use the one the
         // device is actually set to boot with, and say so when there is none.
-        service::RpcClient client(api_base(), token_path());
+        service::RpcClient client(service::engine_endpoint(), token_path());
         client.set_timeout_ms(1500);
         const service::Listing boot = client.startup_loadout();
         g_network_action = NetworkAction::Apply;
@@ -181,7 +173,7 @@ void arm_network_delete(viewmodel::BaseViewModel& view_model) {
 }
 
 void confirm_network_apply(viewmodel::BaseViewModel& view_model) {
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     client.set_timeout_ms(6000);  // deploying a Wi-Fi config tears down the radio
 
     service::ActionOutcome out;
@@ -238,7 +230,7 @@ void confirm_network_delete(viewmodel::BaseViewModel& view_model) {
         return;
     }
 
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     client.set_timeout_ms(2000);
     const service::ActionOutcome out = client.delete_wifi_template(name);
 
@@ -301,7 +293,7 @@ void confirm_ethernet_apply(viewmodel::BaseViewModel& view_model) {
         return;
     }
 
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     client.set_timeout_ms(4000);
     const service::ActionOutcome out = client.deploy_stored_ethernet_settings(name);
 
@@ -322,7 +314,7 @@ void confirm_ethernet_delete(viewmodel::BaseViewModel& view_model) {
         return;
     }
 
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     client.set_timeout_ms(2000);
     const service::ActionOutcome out = client.delete_stored_ethernet_settings(name);
 
@@ -383,7 +375,7 @@ void NetworkScreen::poll() {
     if (view_model().deploy_state() != 0) {
         return;
     }
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     client.set_timeout_ms(1200);
     refresh(client);
     render();
@@ -396,7 +388,7 @@ void NetworkScreen::build_content(lv_obj_t* content) {
     // paged here, long after its owner had walked away.
     g_join_open = false;
 
-    service::RpcClient client(api_base(), token_path());
+    service::RpcClient client(service::engine_endpoint(), token_path());
     // Entering a page must not block on the engine. Tab rebuilds the screen,
     // and this fetch used to run while the key was still being handled. If
     // this page has been here before, draw last visit's data now and let the
