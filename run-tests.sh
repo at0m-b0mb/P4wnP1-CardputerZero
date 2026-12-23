@@ -51,6 +51,10 @@ clang++ -std=c++17 -Wall -Wextra -I"$JSON" \
 run "stored items and jobs" "$OUT/catalog"
 
 clang++ -std=c++17 -Wall -Wextra \
+  src/service/hidscript.cpp tests/test_hidscript.cpp -o "$OUT/hidscript"
+run "payload inspector" "$OUT/hidscript"
+
+clang++ -std=c++17 -Wall -Wextra \
   src/service/engine_installer.cpp tests/test_engine_setup.cpp -o "$OUT/enginesetup"
 run "engine installer" "$OUT/enginesetup"
 
