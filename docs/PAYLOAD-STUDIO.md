@@ -197,14 +197,25 @@ Host suites, the same way every other pure module is tested (`run-tests.sh`):
 Each slice is independently valuable, independently shippable, and says what needs the device.
 
 1. **Pure parser + tests** — `service/hidscript.{h,cpp}` + `tests/test_hidscript.cpp` + the
-   `run-tests.sh` line + fixtures. *No device, no engine change, purely additive.* **← first.**
+   `run-tests.sh` line + fixtures. *No device, no engine change, purely additive.* **✅ shipped
+   (`3887c74`).**
 2. **Inspector view** — a detail view off the Payloads screen (press **I**), and the one-line "what
    this does" + danger flag carried into the Run confirm band. *Simulator-testable against fixtures.*
+   **✅ shipped (`4d4cb7f`).**
 3. **Library** — categories, type-to-filter, the `// @tag` metadata, the targeting guard, a curated
-   starter set. *Simulator-testable.*
+   starter set. *Simulator-testable.* **◐ partly shipped (`271a915`):** categories, type-to-filter and
+   the `@tag` metadata are in; the **targeting guard** and **curated starter set** are deferred — both
+   need an engine decision (see *Decisions for the engine's author*, open items 2 and 3).
 4. **Rehearsal** — on-screen keystroke playback on the chess-clock timeline. *Simulator-testable.*
-5. **Dream backlog** — DuckyScript import (if the engine's converter is solid), on-device authoring
-   with live lint, and the composite-gadget "it landed" confirmation. *Some need the device.*
+   **✅ shipped (`a8c11b1`);** adds the pure `rehearse()` timeline and the device **R** key.
+5. **Dream backlog** — DuckyScript import, on-device authoring with live lint, and the composite-gadget
+   "it landed" confirmation. **⊘ gated — none buildable off-device today:** the engine package already
+   converts DuckyScript (`engine/README.md`), so engine-imported payloads already flow through the
+   Inspector, Library and Rehearsal as stored HIDScript — a panel-side converter would duplicate it;
+   on-device authoring is a stated v1 non-goal; the "it landed" confirmation needs the device. The
+   honest post-run path already lands in the run result (`payloads_screen.cpp`: "typing into the
+   computer" vs. unplugged / asleep / no-computer), so there is nothing non-redundant to add here
+   without the device or an engine change.
 
 ## Risks and open questions
 
@@ -219,13 +230,32 @@ Each slice is independently valuable, independently shippable, and says what nee
 
 ## Decisions for the engine's author
 
-1. **Metadata** — self-describing `//`-header convention in each `.js` (recommended: portable, no DB),
-   a bundled catalog, or both?
-2. **Dialect** — is all stored content JS HIDScript, and how reliable is the DuckyScript converter?
-   That sizes the Import play.
-3. **Inspector depth** — a fast call-scan that is honest about unknowns (recommended for v1) vs. a
-   fuller JS walk later.
-4. **Module name** — `service/hidscript` (recommended, matches the codebase's own naming).
+Building slices 1–4 settled two of the original four:
+
+- **Inspector depth** — ✅ the fast, honest call-scan shipped for v1; unresolved lines are reported,
+  never guessed. A fuller JS walk stays a later option, not a need.
+- **Module name** — ✅ `service/hidscript`, matching the codebase's own naming.
+
+These stay open, and each one gates a specific piece of the remaining work:
+
+1. **Metadata convention** — a self-describing `//`-header per `.js` (recommended: portable, no DB),
+   a bundled catalog, or both? *Recommendation:* the header — the parser already reads
+   `@title` / `@desc` / `@category` / `@tag`, so adopting it is zero engine work and makes every stored
+   payload self-describing. *Unblocks:* richer Library categories and the curated set's labelling.
+2. **Targeting guard** — the Inspector can warn "payload is DE, device is US" only if it can read the
+   device's active keyboard layout. `GetDeployedGadgetSetting` today returns boolean `use_*` toggles
+   and no layout string. *Recommendation:* add a `keyboard_layout` field to the gadget settings.
+   *Unblocks:* the deferred slice-3 targeting guard — the panel-side compare is ready behind it.
+3. **Curated starter set** — a handful of vetted, `@`-headed `.js` payloads shipped in the engine's
+   `/usr/local/P4wnP1/HIDScripts`. *Recommendation:* bundle ~10 flawless ones (the non-goal: quality
+   over count). *Unblocks:* the deferred slice-3 starter set and a strong first-run Library.
+4. **Provenance** — should a stored payload carry its origin (curated / imported / edited)? The panel
+   can show a provenance badge only if the engine records it. *Recommendation:* a one-word origin in
+   the `@`-header or the listing. *Unblocks:* the Library provenance badge from the design.
+5. **DuckyScript ownership** — the engine already converts DuckyScript; is that converter solid enough
+   to be the *only* import path, or should the panel ever preview/convert a `.txt` itself?
+   *Recommendation:* keep conversion in the engine (one source of truth); the panel reads the stored
+   HIDScript it produces. *Unblocks:* closing the slice-5 "import" question for good.
 
 ## Definition of done (v1 = slices 1–3)
 
@@ -233,3 +263,22 @@ The Payloads screen lets you browse a curated, categorised, filterable library; 
 target, cost and dangers before running; and fire it through the existing honest confirm flow carrying
 that knowledge. Pure parser pinned by host tests; new screens in the contrast suite; capture-safe.
 The device is not required to build or prove any of it.
+
+**Status (2026-12-23):** v1 (slices 1–3) shipped, and slice 4 (Rehearsal) shipped on top — the
+signature Inspector + Library + Rehearsal trio is on `origin/main` (`3887c74`, `4d4cb7f`, `271a915`,
+`a8c11b1`), all host suites green. What remains is gated on the device or on an engine decision above,
+not on more panel code.
+
+## Device validation (unproven off-device)
+
+The simulator injects keys *past* the device keymap, so the following were built and screenshotted in
+the sim but are provable only on real hardware. Checklist for when the Cardputer is plugged in:
+
+- [ ] The letter keys reach their screens through `platform::translate()`: **I** (Inspector),
+      **R** (Rehearsal), **/** (filter), **S** (stop) — the recurring "works in sim, dead on device" trap.
+- [ ] The Inspector reads the real `/usr/local/P4wnP1/HIDScripts` off disk (read access; honest
+      degrade if denied — see *Risks and open questions*).
+- [ ] The Library filter's text-entry mode (`set_text_entry`) captures typing and the live count tracks.
+- [ ] Rehearsal transport on the keypad: **Space** play/pause, **←/→** step, **Enter** → Run confirm,
+      **Esc** back.
+- [ ] A real run's path line matches the USB link state the device actually reports.
