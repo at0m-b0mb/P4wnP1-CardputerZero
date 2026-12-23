@@ -464,7 +464,10 @@ private:
                         view_model_.move_gadget_cursor(1, rows);
                     return true;
                 case LV_KEY_ENTER:
-                    if (view_model_.deploy_state() == 0 && rows > 0) {
+                    // From the list or the Inspector, Enter arms the Run
+                    // confirm: inspecting is a step on the way to firing.
+                    if (rows > 0 && (view_model_.deploy_state() == 0 ||
+                                     view_model_.deploy_state() == 5)) {
                         view_model_.set_deploy_state(1);
                     }
                     return true;
@@ -487,6 +490,18 @@ private:
                     // Stop needs no confirmation: it only ever reduces what
                     // the attached host is being told.
                     screen::cancel_all_payloads(view_model_);
+                    return true;
+                case 'i':
+                case 'I':
+                    // Inspect: open or close the Inspector for the selected
+                    // payload. Only from the list or the Inspector itself, so
+                    // it never interrupts a confirm, a run, or a result.
+                    if (view_model_.deploy_state() == 0 && rows > 0) {
+                        view_model_.set_deploy_state(5);
+                    }
+                    else if (view_model_.deploy_state() == 5) {
+                        view_model_.set_deploy_state(0);
+                    }
                     return true;
                 default:
                     break;

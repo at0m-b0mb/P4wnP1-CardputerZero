@@ -7,6 +7,7 @@
 #include "rpc_client.h"
 #include "json_safe.h"
 
+#include "dev_env.h"
 #include "script_names.h"
 #include "socket_trust.h"
 
@@ -348,6 +349,14 @@ DeployOutcome RpcClient::deploy_gadget(const std::vector<std::string>& enabled_k
 // Where the service keeps stored payloads. It has to be spelled out because
 // the list and run RPCs disagree about what a payload is called.
 constexpr const char* kHidScriptDir = "/usr/local/P4wnP1/HIDScripts";
+
+const char* hidscript_dir() {
+    // The simulator has no /usr/local/P4wnP1, so a dev build may point the
+    // Inspector at a local folder of sample payloads. dev_getenv compiles to
+    // nullptr on the device, so this cannot redirect a read there.
+    const char* override_dir = dev_getenv("P4WNP1_HIDSCRIPT_DIR");
+    return (override_dir && *override_dir) ? override_dir : kHidScriptDir;
+}
 
 std::vector<std::string> RpcClient::list_payloads() {
     std::vector<std::string> names;

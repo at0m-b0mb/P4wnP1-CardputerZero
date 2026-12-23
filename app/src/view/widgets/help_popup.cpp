@@ -52,8 +52,9 @@ constexpr std::array<HelpRow, 5> kCableRows = {{
 
 // The last row is the one thing a payload needs that no key gives it: the
 // device must face the target. With USB-SW on HUB a job "starts" and types nothing.
-constexpr std::array<HelpRow, 5> kPayloadsRows = {{
+constexpr std::array<HelpRow, 6> kPayloadsRows = {{
     {"UP / DOWN", "Move the cursor"},
+    {"I", "Inspect what it does"},
     {"ENTER", "Run it (asks first)"},
     {"S", "Stop everything"},
     {"Y / N", "Answer the question"},

@@ -33,6 +33,20 @@ int main() {
     expect(script_name_for_source("", dir.string()).empty(), "empty source matches nothing");
     expect(script_name_for_source("x", (dir / "missing").string()).empty(), "a missing dir is not an error");
 
+    using service::read_stored_script;
+    expect(read_stored_script("hello.js", dir.string()) == "type(\"hi\")\n",
+           "a stored payload is read by its bare name");
+    expect(read_stored_script("nope.js", dir.string()).empty(),
+           "a name that is not there reads nothing");
+    expect(read_stored_script("", dir.string()).empty(), "an empty name reads nothing");
+    expect(read_stored_script("..", dir.string()).empty(), "'..' reads nothing");
+    expect(read_stored_script("../hello.js", dir.string()).empty(),
+           "a path separator is refused, not followed out of the dir");
+    expect(read_stored_script(std::string("a\x01" "b.js"), dir.string()).empty(),
+           "a control byte in the name is refused");
+    expect(read_stored_script("hello.js", dir.string(), 3).empty(),
+           "a file larger than the cap reads nothing, not a truncated script");
+
     fs::remove_all(dir);
     std::printf("\n%s\n", failures ? "SCRIPT NAME FAILURES" : "ALL SCRIPT NAME CHECKS PASS");
     return failures ? 1 : 0;

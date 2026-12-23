@@ -317,4 +317,9 @@ private:
     long timeout_ms_ = 2000;
 };
 
+// The directory the engine keeps stored payloads in, from its single
+// definition, so the Inspector can read a script off disk by bare name without
+// re-spelling the path.
+const char* hidscript_dir();
+
 } // namespace service

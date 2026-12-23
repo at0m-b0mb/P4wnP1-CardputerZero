@@ -47,4 +47,30 @@ std::string script_name_for_source(const std::string& source, const std::string&
     return {};
 }
 
+std::string read_stored_script(const std::string& bare_name, const std::string& dir,
+                               std::size_t max_bytes) {
+    if (bare_name.empty() || bare_name == "." || bare_name == "..") {
+        return {};
+    }
+    for (char c : bare_name) {
+        const unsigned char u = static_cast<unsigned char>(c);
+        if (c == '/' || c == '\\' || u < 0x20) {
+            return {};  // not a plain file name: refuse rather than walk out of dir
+        }
+    }
+    std::error_code ec;
+    const std::filesystem::path path = std::filesystem::path(dir) / bare_name;
+    const auto size = std::filesystem::file_size(path, ec);
+    if (ec || size > max_bytes) {
+        return {};  // missing, unreadable, or too large to be a keystroke script
+    }
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        return {};
+    }
+    std::ostringstream body;
+    body << in.rdbuf();
+    return body.str();
+}
+
 } // namespace service
