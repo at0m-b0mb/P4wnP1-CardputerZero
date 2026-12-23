@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 
 namespace service {
 
@@ -24,5 +25,11 @@ std::string script_name_for_source(const std::string& source, const std::string&
 // it", which the screen words as such rather than as an empty script.
 std::string read_stored_script(const std::string& bare_name, const std::string& dir,
                                std::size_t max_bytes = 512 * 1024);
+
+// Indices into `names` whose value contains `query`, matched case-insensitively
+// and in their original order, for the Payloads library filter. A query that is
+// empty or only spaces matches every name, so the filter starts wide and
+// narrows as the operator types. Pure, so the matching is pinned on a host.
+std::vector<int> filter_names(const std::vector<std::string>& names, const std::string& query);
 
 } // namespace service

@@ -42,6 +42,27 @@ int g_bash_script_count = 0;
 // Set once this page has a list worth drawing without a fetch.
 bool g_loaded = false;
 
+// The library filter. g_filter is the query the operator is typing; g_view is
+// the indices into g_payloads that match it, in order. The cursor indexes
+// g_view, so everything downstream -- run, inspect, count -- resolves through
+// it, and an empty filter leaves g_view listing every payload.
+std::string g_filter;
+bool g_filter_open = false;
+std::vector<int> g_view;
+
+void rebuild_view() {
+    g_view = service::filter_names(g_payloads, g_filter);
+}
+
+// The g_payloads index the filtered cursor points at, or -1 when the filtered
+// list is empty (a query matching nothing) or the cursor is out of range.
+int payload_index_at(int cursor) {
+    if (cursor < 0 || cursor >= static_cast<int>(g_view.size())) {
+        return -1;
+    }
+    return g_view[static_cast<std::size_t>(cursor)];
+}
+
 // The Inspector reads the selected payload off disk and summarises it. Cached
 // by name so the file is read once per selection, never on a bare redraw (a
 // link-timer tick or a theme change must not re-read the device).
@@ -50,13 +71,14 @@ std::string g_summary_for;
 bool g_summary_ready = false;
 
 const service::PayloadSummary& ensure_summary(int cursor) {
-    if (cursor < 0 || cursor >= static_cast<int>(g_payloads.size())) {
+    const int idx = payload_index_at(cursor);
+    if (idx < 0) {
         g_summary = {};
         g_summary_for.clear();
         g_summary_ready = true;
         return g_summary;
     }
-    const std::string& name = g_payloads[static_cast<std::size_t>(cursor)];
+    const std::string& name = g_payloads[static_cast<std::size_t>(idx)];
     if (!g_summary_ready || name != g_summary_for) {
         const std::string src = service::read_stored_script(name, service::hidscript_dir());
         g_summary = service::summarize(src);  // src empty -> summary.ok == false
@@ -119,7 +141,11 @@ void draw_inspector(lv_obj_t* content, app::AssetManager& assets, const view::Th
     board::line(content, s.title.empty() ? name.c_str() : s.title.c_str(), t.strong, p.text,
                 metric::kGutter, 24, w);
 
-    std::string facts = s.target_os.empty() ? "target unknown" : s.target_os;
+    std::string facts;
+    if (!s.category.empty() && s.category != "Uncategorised") {
+        facts = s.category + " / ";
+    }
+    facts += s.target_os.empty() ? "target unknown" : s.target_os;
     if (!s.layout.empty()) {
         facts += " / layout " + s.layout;
     }
@@ -165,12 +191,58 @@ void draw_inspector(lv_obj_t* content, app::AssetManager& assets, const view::Th
 } // namespace
 
 int payload_count() {
-    return static_cast<int>(g_payloads.size());
+    return static_cast<int>(g_view.size());
+}
+
+bool payload_filter_open() {
+    return g_filter_open;
+}
+
+void open_payload_filter(viewmodel::BaseViewModel& view_model) {
+    if (g_payloads.empty()) {
+        return;  // nothing to filter
+    }
+    g_filter_open = true;
+    rebuild_view();
+    view_model.set_gadget_cursor(0);
+    view_model.notify_deploy_state();  // force a redraw: the filter is not a subject
+}
+
+void close_payload_filter(viewmodel::BaseViewModel& view_model, bool keep_query) {
+    g_filter_open = false;
+    if (!keep_query) {
+        g_filter.clear();
+        rebuild_view();
+    }
+    view_model.set_gadget_cursor(0);
+    view_model.notify_deploy_state();
+}
+
+void payload_filter_append(char c, viewmodel::BaseViewModel& view_model) {
+    g_filter.push_back(c);
+    rebuild_view();
+    view_model.set_gadget_cursor(0);  // a narrower list starts from the top
+    view_model.notify_deploy_state();
+}
+
+void payload_filter_backspace(viewmodel::BaseViewModel& view_model) {
+    if (!g_filter.empty()) {
+        g_filter.pop_back();
+        rebuild_view();
+        view_model.set_gadget_cursor(0);
+        view_model.notify_deploy_state();
+    }
+    else {
+        // Backspace on an empty query leaves the filter, the same key twice:
+        // one to empty it, one to dismiss it.
+        close_payload_filter(view_model, false);
+    }
 }
 
 void run_selected_payload(viewmodel::BaseViewModel& view_model) {
     const int32_t cursor = view_model.gadget_cursor();
-    if (cursor < 0 || cursor >= static_cast<int32_t>(g_payloads.size())) {
+    const int idx = payload_index_at(static_cast<int>(cursor));
+    if (idx < 0) {
         g_message = "Nothing selected.";
         view_model.set_deploy_state(4);
         return;
@@ -178,7 +250,7 @@ void run_selected_payload(viewmodel::BaseViewModel& view_model) {
 
     service::RpcClient client(service::engine_endpoint(), token_path());
     client.set_timeout_ms(6000);  // covers the start, never the script
-    const service::RunOutcome out = client.run_payload(g_payloads[static_cast<std::size_t>(cursor)]);
+    const service::RunOutcome out = client.run_payload(g_payloads[static_cast<std::size_t>(idx)]);
 
     if (out.ok) {
         // Say where the keystrokes are going, because the engine cannot: it
@@ -270,6 +342,11 @@ void PayloadsScreen::build_content(lv_obj_t* content) {
         g_loaded = true;
     }
     g_summary_ready = false;  // re-read the selected payload on the next Inspect
+    // The filter is a fresh start on each visit; the view always reflects the
+    // list just fetched (or the one carried over).
+    g_filter.clear();
+    g_filter_open = false;
+    rebuild_view();
 
     // Reuse the Cable screen's cursor: only one list is ever on screen, and a
     // second cursor subject would be a second thing to keep in step.
@@ -341,28 +418,54 @@ void PayloadsScreen::render() {
         if (c < 0) {
             c = 0;
         }
-        if (c >= static_cast<int>(g_payloads.size())) {
-            c = static_cast<int>(g_payloads.size()) - 1;
+        if (c >= static_cast<int>(g_view.size())) {
+            c = static_cast<int>(g_view.size()) - 1;
         }
-        draw_inspector(content_, assets(), p, g_payloads[static_cast<std::size_t>(c)],
-                       ensure_summary(c));
+        const int idx = payload_index_at(c);
+        const std::string nm =
+            idx >= 0 ? g_payloads[static_cast<std::size_t>(idx)] : std::string();
+        draw_inspector(content_, assets(), p, nm, ensure_summary(c));
         return;
     }
 
-    // --- header: how many, and what is already running ---------------------
-    const int count = static_cast<int>(g_payloads.size());
-    char head[48];
-    std::snprintf(head, sizeof(head), "Payload %d of %d", cursor + 1, count);
-    auto* caption = view::board::caption(content_, head, view::board::type(assets()), p, metric::kGutter, 4);
-    (void)caption;
+    // --- header: position (or the live filter), and what is attached -------
+    const int count = static_cast<int>(g_view.size());
+    const int total = static_cast<int>(g_payloads.size());
 
-    // Top right: whether anything can receive a payload, then what is
-    // already running. A missing computer outranks a running count, because
-    // a running job with no computer is the thing the operator cannot see.
+    if (g_filter_open) {
+        // The filter is being typed: show it, with a caret, where the position
+        // caption normally sits. Set in the mono, since it is literal text.
+        auto* q = lv_label_create(content_);
+        const std::string shown = g_filter.empty() ? std::string("/ type to filter")
+                                                    : "/ " + g_filter + "_";
+        lv_label_set_text(q, shown.c_str());
+        lv_obj_set_style_text_font(q, view::board::type(assets()).mono, 0);
+        lv_obj_set_style_text_color(q, g_filter.empty() ? p.text_disabled : p.brass, 0);
+        lv_obj_set_width(q, kScreenWidth - (metric::kGutter * 2) - 56);
+        lv_label_set_long_mode(q, LV_LABEL_LONG_DOT);
+        lv_obj_align(q, LV_ALIGN_TOP_LEFT, metric::kGutter, 4);
+    }
+    else {
+        char head[48];
+        std::snprintf(head, sizeof(head), "Payload %d of %d", count > 0 ? cursor + 1 : 0, count);
+        view::board::caption(content_, head, view::board::type(assets()), p, metric::kGutter, 4);
+    }
+
+    // Top right: while filtering, how many match; with a filter applied, the
+    // query itself; otherwise whether anything can receive a payload and what
+    // is already running (a missing computer outranks a running count).
     {
         char right[40] = "";
         lv_color_t tone = p.brass;
-        if (link != service::UsbLink::Connected) {
+        if (g_filter_open) {
+            std::snprintf(right, sizeof(right), "%d of %d", count, total);
+            tone = count > 0 ? p.brass : p.warning;
+        }
+        else if (!g_filter.empty()) {
+            std::snprintf(right, sizeof(right), "/%s", g_filter.c_str());
+            tone = p.brass;
+        }
+        else if (link != service::UsbLink::Connected) {
             std::snprintf(right, sizeof(right), "%s", service::usb_link_summary(link));
             tone = p.warning;
         }
@@ -387,12 +490,33 @@ void PayloadsScreen::render() {
     lv_obj_set_style_bg_opa(rule, LV_OPA_COVER, 0);
     lv_obj_align(rule, LV_ALIGN_TOP_LEFT, metric::kGutter, 19);
 
+    // A filter that matches nothing: say so where the list would be, so an
+    // empty page never reads as "no payloads stored".
+    if (count == 0) {
+        auto* nomatch = lv_label_create(content_);
+        const std::string msg = "No payload matches \"" + g_filter + "\".";
+        lv_label_set_text(nomatch, msg.c_str());
+        lv_obj_set_style_text_font(nomatch, face(f_value), 0);
+        lv_obj_set_style_text_color(nomatch, p.text_secondary, 0);
+        lv_obj_set_width(nomatch, kScreenWidth - (metric::kGutter * 2));
+        lv_label_set_long_mode(nomatch, LV_LABEL_LONG_DOT);
+        lv_obj_align(nomatch, LV_ALIGN_TOP_LEFT, metric::kGutter, kListTop);
+        return;
+    }
+
     // --- the list, scrolled to keep the cursor in view ---------------------
     const int visible = list_rows_that_fit(state != 0);
     const int first = list_first_row(cursor, count, visible);
 
+    // The selected payload's category, read once (cached), shown as a dim tag
+    // on the cursor row -- so scrolling says what kind each payload is without
+    // reading every file on the device.
+    const service::PayloadSummary& sel = ensure_summary(cursor);
+    const bool show_cat = sel.ok && !sel.category.empty() && sel.category != "Uncategorised";
+
     for (int row = 0; row < visible && first + row < count; ++row) {
         const int index = first + row;
+        const int pidx = g_view[static_cast<std::size_t>(index)];
         const bool here = index == cursor;
         const int y = kListTop + row * kListPitch;
 
@@ -402,13 +526,22 @@ void PayloadsScreen::render() {
                                 face(f_value), p.brass);
         }
 
+        if (here && show_cat) {
+            auto* cat = lv_label_create(content_);
+            lv_label_set_text(cat, sel.category.c_str());
+            lv_obj_set_style_text_font(cat, view::board::type(assets()).caps, 0);
+            lv_obj_set_style_text_color(cat, p.brass, 0);
+            lv_obj_set_style_translate_y(cat, 2, 0);
+            lv_obj_align(cat, LV_ALIGN_TOP_RIGHT, -metric::kGutter, y);
+        }
+
         auto* name = lv_label_create(content_);
         lv_obj_set_style_translate_y(name, 1, 0);
-        lv_label_set_text(name, service::display_name(g_payloads[static_cast<std::size_t>(index)], index).c_str());
+        lv_label_set_text(name, service::display_name(g_payloads[static_cast<std::size_t>(pidx)], pidx).c_str());
         // File names are quoted exactly, so they are set in the mono.
         lv_obj_set_style_text_font(name, view::board::type(assets()).mono, 0);
         lv_obj_set_style_text_color(name, here ? p.text : p.text_secondary, 0);
-        lv_obj_set_width(name, kScreenWidth - (metric::kGutter * 2) - 10);
+        lv_obj_set_width(name, kScreenWidth - (metric::kGutter * 2) - (here && show_cat ? 76 : 10));
         lv_label_set_long_mode(name, LV_LABEL_LONG_DOT);
         lv_obj_align(name, LV_ALIGN_TOP_LEFT, metric::kGutter, y);
     }

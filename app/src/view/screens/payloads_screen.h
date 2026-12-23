@@ -19,9 +19,21 @@ void run_selected_payload(viewmodel::BaseViewModel& view_model);
 // Stop everything that is running.
 void cancel_all_payloads(viewmodel::BaseViewModel& view_model);
 
-// How many payloads the last listing found, so the key handler knows how far
-// the cursor may travel.
+// How many payloads are shown right now, so the key handler knows how far the
+// cursor may travel. This is the FILTERED count: with a filter active it is the
+// number of matches, not the number stored.
 int payload_count();
+
+// The library filter: type a fragment of a name to narrow the list. Open vs
+// closed is a mode of the Payloads page -- while it is open the keyboard is in
+// text entry and every printable key edits the query; closed, the query stays
+// applied until cleared. app.cpp drives platform::set_text_entry() to match
+// payload_filter_open(); the screen owns the query and the filtered view.
+bool payload_filter_open();
+void open_payload_filter(viewmodel::BaseViewModel& view_model);
+void close_payload_filter(viewmodel::BaseViewModel& view_model, bool keep_query);
+void payload_filter_append(char c, viewmodel::BaseViewModel& view_model);
+void payload_filter_backspace(viewmodel::BaseViewModel& view_model);
 
 class PayloadsScreen : public BaseScreen {
 public:

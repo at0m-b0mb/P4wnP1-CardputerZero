@@ -302,6 +302,44 @@ private:
             return true;
         }
 
+        // The payload filter owns the keyboard while it is open: the input
+        // layer is in text entry, so every printable key edits the query (a
+        // letter is a letter here, not a page command), arrows move the
+        // filtered cursor, Enter keeps the filter and closes the box, Esc
+        // clears it. Placed before Tab and the page blocks so none of them
+        // fire while the operator is typing a filter.
+        if (view_model_.current_page() == model::AppPage::Payloads &&
+            screen::payload_filter_open() && !long_pressed) {
+            const int rows = screen::payload_count();
+            switch (key) {
+                case LV_KEY_UP:
+                    view_model_.move_gadget_cursor(-1, rows);
+                    break;
+                case LV_KEY_DOWN:
+                    view_model_.move_gadget_cursor(1, rows);
+                    break;
+                case LV_KEY_ENTER:
+                    screen::close_payload_filter(view_model_, true);   // keep the filter
+                    break;
+                case LV_KEY_ESC:
+                    screen::close_payload_filter(view_model_, false);  // clear the filter
+                    break;
+                case LV_KEY_DEL:
+                case LV_KEY_BACKSPACE:
+                    screen::payload_filter_backspace(view_model_);
+                    break;
+                default:
+                    if (key >= 0x20 && key < 0x7f) {
+                        screen::payload_filter_append(static_cast<char>(key), view_model_);
+                    }
+                    break;
+            }
+            // Keep the input layer's text mode in step: as soon as the filter
+            // closes, letters are page commands again.
+            platform::set_text_entry(screen::payload_filter_open());
+            return true;
+        }
+
         // Tab walks to the next page from anywhere: Status -> Cable ->
         // Payloads -> Loadouts -> Jobs -> System -> back to Status. On a device
         // with no pointer this is the single key that makes every page
@@ -490,6 +528,16 @@ private:
                     // Stop needs no confirmation: it only ever reduces what
                     // the attached host is being told.
                     screen::cancel_all_payloads(view_model_);
+                    return true;
+                case '/':
+                    // Open the name filter. Only from the list (deploy_state 0),
+                    // so it never interrupts a confirm, a run, or the inspector.
+                    // No rows>0 guard: a filter that currently matches nothing
+                    // must still be re-openable to fix the query.
+                    if (view_model_.deploy_state() == 0) {
+                        screen::open_payload_filter(view_model_);
+                        platform::set_text_entry(screen::payload_filter_open());
+                    }
                     return true;
                 case 'i':
                 case 'I':

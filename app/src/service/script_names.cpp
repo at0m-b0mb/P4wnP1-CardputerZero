@@ -1,5 +1,6 @@
 #include "script_names.h"
 
+#include <cctype>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -71,6 +72,35 @@ std::string read_stored_script(const std::string& bare_name, const std::string& 
     std::ostringstream body;
     body << in.rdbuf();
     return body.str();
+}
+
+namespace {
+std::string to_lower(const std::string& in) {
+    std::string out;
+    out.reserve(in.size());
+    for (char c : in) {
+        out.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    return out;
+}
+}  // namespace
+
+std::vector<int> filter_names(const std::vector<std::string>& names, const std::string& query) {
+    std::string needle = to_lower(query);
+    while (!needle.empty() && needle.front() == ' ') {
+        needle.erase(needle.begin());
+    }
+    while (!needle.empty() && needle.back() == ' ') {
+        needle.pop_back();
+    }
+
+    std::vector<int> out;
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        if (needle.empty() || to_lower(names[i]).find(needle) != std::string::npos) {
+            out.push_back(static_cast<int>(i));
+        }
+    }
+    return out;
 }
 
 } // namespace service

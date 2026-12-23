@@ -56,15 +56,20 @@ int main() {
 
     // Every letter the panel acts on must reach it from the real keyboard.
     // Q was missing: the join card worked in every simulator run (keys are
-    // injected past this table) and never on the device.
+    // injected past this table) and never on the device. I was the same trap:
+    // the Payload Studio inspector key worked in capture runs and did nothing
+    // on hardware until it was added here.
     const struct { uint16_t code; char letter; } letters[] = {
         {ev::kQ, 'q'}, {ev::kY, 'y'}, {ev::kN, 'n'}, {ev::kS, 's'},
         {ev::kL, 'l'}, {ev::kE, 'e'}, {ev::kB, 'b'}, {ev::kD, 'd'},
+        {ev::kI, 'i'},
     };
     for (const auto& l : letters) {
         expect(translate(l.code) == static_cast<uint32_t>(l.letter),
                "a letter the panel handles is passed through by the keyboard map");
     }
+    expect(translate(ev::kI) == 'i', "I reaches the payload inspector on the device");
+    expect(translate(ev::kSlash) == '/', "/ opens the payload filter on the device");
 
     // Remote-control names (web console Panel page).
     expect(from_name("up") == kUp && from_name("down") == kDown, "remote: arrows");

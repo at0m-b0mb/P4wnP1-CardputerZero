@@ -54,11 +54,11 @@ constexpr std::array<HelpRow, 5> kCableRows = {{
 // device must face the target. With USB-SW on HUB a job "starts" and types nothing.
 constexpr std::array<HelpRow, 6> kPayloadsRows = {{
     {"UP / DOWN", "Move the cursor"},
+    {"/", "Filter by name"},
     {"I", "Inspect what it does"},
     {"ENTER", "Run it (asks first)"},
     {"S", "Stop everything"},
     {"Y / N", "Answer the question"},
-    {"USB", "USB-SW left, right USB-C"},
 }};
 
 constexpr std::array<HelpRow, 5> kLoadoutsRows = {{

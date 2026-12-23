@@ -33,8 +33,8 @@ constexpr uint32_t kHelp = kSpecialKeyBase | 19U;
 namespace ev {
 constexpr uint16_t kEsc = 1, k4 = 5, k5 = 6, k6 = 7, k7 = 8, k8 = 9;
 constexpr uint16_t kBackspace = 14, kTab = 15, kQ = 16, kY = 21, kEnter = 28;
-constexpr uint16_t kE = 18, kS = 31, kD = 32, kF = 33, kH = 35, kL = 38;
-constexpr uint16_t kZ = 44, kX = 45, kC = 46;
+constexpr uint16_t kE = 18, kI = 23, kS = 31, kD = 32, kF = 33, kH = 35, kL = 38;
+constexpr uint16_t kZ = 44, kX = 45, kC = 46, kSlash = 53;
 constexpr uint16_t kB = 48, kN = 49, kSpace = 57, kKpEnter = 96, kSysrq = 99;
 constexpr uint16_t kUp = 103, kLeft = 105, kRight = 106, kDown = 108;
 constexpr uint16_t kDelete = 111, kHelp = 138;
@@ -65,6 +65,8 @@ constexpr uint32_t translate(uint16_t code) {
         // as Q above.
         case ev::kD: return 'd';
         case ev::kE: return 'e';          // Ethernet: toggle on Network page
+        case ev::kI: return 'i';          // Inspect: the Payloads page detail view
+        case ev::kSlash: return '/';      // Filter: open the payload name filter
         case ev::kB: return 'b';          // pin a loadout to Boot
         case ev::kBackspace: case ev::kDelete: return kDel;  // delete a loadout
         case ev::k4: return '4';

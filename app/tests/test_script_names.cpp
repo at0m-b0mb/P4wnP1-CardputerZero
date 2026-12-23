@@ -47,6 +47,29 @@ int main() {
     expect(read_stored_script("hello.js", dir.string(), 3).empty(),
            "a file larger than the cap reads nothing, not a truncated script");
 
+    using service::filter_names;
+    const std::vector<std::string> names = {
+        "hello.js", "win_recon.js", "linux_enum.js", "mac_prompt.js", "exfil_wifi.js"};
+    expect(filter_names(names, "").size() == names.size(), "an empty query matches every name");
+    expect(filter_names(names, "   ").size() == names.size(),
+           "a whitespace-only query matches every name");
+    expect(filter_names(names, ".js").size() == names.size(),
+           "a substring in every name matches all of them");
+    expect(filter_names(names, "zzz").empty(), "a query that matches nothing returns nothing");
+    {
+        const auto hits = filter_names(names, "win");
+        expect(hits.size() == 1 && hits[0] == 1, "'win' matches win_recon.js only");
+    }
+    {
+        const auto hits = filter_names(names, "ENUM");
+        expect(hits.size() == 1 && hits[0] == 2, "the match is case-insensitive");
+    }
+    {
+        const auto hits = filter_names(names, "i");  // win_recon, linux_enum, exfil_wifi
+        expect(hits.size() == 3 && hits[0] == 1 && hits[1] == 2 && hits[2] == 4,
+               "matches come back as original indices, in order");
+    }
+
     fs::remove_all(dir);
     std::printf("\n%s\n", failures ? "SCRIPT NAME FAILURES" : "ALL SCRIPT NAME CHECKS PASS");
     return failures ? 1 : 0;
