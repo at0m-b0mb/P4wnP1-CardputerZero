@@ -192,14 +192,29 @@ void draw_inspector(lv_obj_t* content, app::AssetManager& assets, const view::Th
     board::line(content, s.title.empty() ? name.c_str() : s.title.c_str(), t.strong, p.text,
                 metric::kGutter, 24, w);
 
+    // @desc, when the author wrote one: a single dot-truncated line under the
+    // title. It shifts the facts/behaviour block down and the danger list then
+    // shows two rather than three -- the purpose plus the top (most severe)
+    // dangers and an honest "+N more" brief better than three with no context.
+    const bool has_desc = !s.description.empty();
+    if (has_desc) {
+        board::line(content, s.description.c_str(), t.note, p.text_secondary,
+                    metric::kGutter, 38, w);
+    }
+    const int y_facts    = has_desc ? 52 : 40;
+    const int y_rule     = y_facts + 16;
+    const int y_body     = y_rule + 5;
+    const int danger_cap = has_desc ? 2 : 3;
+
     std::string facts;
     if (!s.category.empty() && s.category != "Uncategorised") {
         facts = s.category + " / ";
     }
     facts += s.target_os.empty() ? "target unknown" : s.target_os;
-    if (!s.layout.empty()) {
-        facts += " / layout " + s.layout;
-    }
+    // Layout is always stated: an unset layout is a real footgun -- the payload
+    // types with the device default and can mis-key on the target -- so show
+    // "no layout", never silently omit it.
+    facts += s.layout.empty() ? " / no layout" : " / layout " + s.layout;
     facts += " / " + std::to_string(s.keystrokes) + " keys";
     if (s.est_runtime_ms > 0) {
         facts += " / ~" + std::to_string((s.est_runtime_ms + 999) / 1000) + "s";
@@ -208,17 +223,26 @@ void draw_inspector(lv_obj_t* content, app::AssetManager& assets, const view::Th
         facts += " / " + std::to_string(s.unresolved_lines) + " line";
         facts += s.unresolved_lines == 1 ? " not read" : "s not read";
     }
-    board::line(content, facts.c_str(), t.note, p.text_secondary, metric::kGutter, 40, w);
+    board::line(content, facts.c_str(), t.note, p.text_secondary, metric::kGutter, y_facts, w);
 
-    board::rule(content, metric::kGutter, 56, w, p.border);
+    board::rule(content, metric::kGutter, y_rule, w, p.border);
 
     if (s.dangers.empty()) {
-        board::piece(content, metric::kGutter, 65, 6, board::Piece::Live, p);
-        board::text(content, "No flagged behaviour.", t.text, p.success, metric::kGutter + 12, 61);
+        board::piece(content, metric::kGutter, y_body + 4, 6, board::Piece::Live, p);
+        board::text(content, "No flagged behaviour.", t.text, p.success,
+                    metric::kGutter + 12, y_body);
+        // Nothing the payload *does* is flagged -- but if it pins no keyboard
+        // layout it can still mis-key on the target, worth saying while the
+        // behaviour lens is otherwise clear.
+        if (s.layout.empty()) {
+            board::line(content, "No layout pinned - may mis-key on the target.",
+                        t.note, p.warning, metric::kGutter + 12, y_body + 14, w - 12);
+        }
     }
     else {
-        const int shown = s.dangers.size() > 3 ? 3 : static_cast<int>(s.dangers.size());
-        int y = 61;
+        const int total = static_cast<int>(s.dangers.size());
+        const int shown = total > danger_cap ? danger_cap : total;
+        int y = y_body;
         for (int i = 0; i < shown; ++i) {
             const service::DangerFlag& d = s.dangers[static_cast<std::size_t>(i)];
             board::piece(content, metric::kGutter, y + 4, 6,
@@ -229,10 +253,9 @@ void draw_inspector(lv_obj_t* content, app::AssetManager& assets, const view::Th
                         metric::kGutter + 12, y, w - 12);
             y += 14;
         }
-        if (static_cast<int>(s.dangers.size()) > shown) {
+        if (total > shown) {
             char more[32];
-            std::snprintf(more, sizeof(more), "+%d more flagged",
-                          static_cast<int>(s.dangers.size()) - shown);
+            std::snprintf(more, sizeof(more), "+%d more flagged", total - shown);
             board::line(content, more, t.note, p.text_disabled, metric::kGutter + 12, y, w - 12);
         }
     }
