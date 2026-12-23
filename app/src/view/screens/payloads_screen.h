@@ -35,6 +35,15 @@ void close_payload_filter(viewmodel::BaseViewModel& view_model, bool keep_query)
 void payload_filter_append(char c, viewmodel::BaseViewModel& view_model);
 void payload_filter_backspace(viewmodel::BaseViewModel& view_model);
 
+// The Rehearsal: play the selected payload on screen, keystroke by keystroke,
+// with nothing attached (deploy_state 6). Opened from the list or the Inspector
+// with R; while it is the state, app.cpp routes Space (play/pause), Left/Right
+// (step) and Esc (back) to these. A screen timer advances playback on its own.
+void open_rehearsal(viewmodel::BaseViewModel& view_model);
+void close_rehearsal(viewmodel::BaseViewModel& view_model);
+void rehearsal_toggle_play(viewmodel::BaseViewModel& view_model);
+void rehearsal_step(viewmodel::BaseViewModel& view_model, int delta);
+
 class PayloadsScreen : public BaseScreen {
 public:
     PayloadsScreen(viewmodel::BaseViewModel& view_model, app::AssetManager& assets);
@@ -49,9 +58,13 @@ private:
     // listening; this re-reads the link every 250 ms and redraws only when it
     // changed, so they cannot keep a state the cable has already left.
     static void link_timer_cb(lv_timer_t* timer);
+    // Advances the Rehearsal while it plays: the one screen timer that moves
+    // state on its own, rather than redrawing an unchanged page.
+    static void rehearsal_timer_cb(lv_timer_t* timer);
 
     lv_obj_t* content_{nullptr};
     lv_timer_t* link_timer_{nullptr};
+    lv_timer_t* rehearsal_timer_{nullptr};
     int shown_link_{-1};
 };
 

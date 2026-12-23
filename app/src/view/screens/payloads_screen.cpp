@@ -88,6 +88,57 @@ const service::PayloadSummary& ensure_summary(int cursor) {
     return g_summary;
 }
 
+// The Rehearsal (deploy_state 6): the selected payload played on screen, one
+// action at a time, with nothing attached. The timeline is read off disk once
+// and cached by name, exactly like the summary; g_rehearse_pos walks it,
+// advanced by rehearsal_timer_ while g_rehearse_playing. g_rehearse_return is
+// the state Esc falls back to -- the list, or the Inspector it was opened from.
+std::vector<service::RehearsalStep> g_steps;
+std::string g_steps_for;
+bool g_steps_ready = false;
+int g_rehearse_pos = 0;
+int g_rehearse_elapsed_ms = 0;
+bool g_rehearse_playing = false;
+int g_rehearse_return = 0;
+
+const std::vector<service::RehearsalStep>& ensure_timeline(int cursor) {
+    const int idx = payload_index_at(cursor);
+    if (idx < 0) {
+        g_steps.clear();
+        g_steps_for.clear();
+        g_steps_ready = true;
+        return g_steps;
+    }
+    const std::string& name = g_payloads[static_cast<std::size_t>(idx)];
+    if (!g_steps_ready || name != g_steps_for) {
+        const std::string src = service::read_stored_script(name, service::hidscript_dir());
+        g_steps = service::rehearse(src);
+        g_steps_for = name;
+        g_steps_ready = true;
+        g_rehearse_pos = 0;
+        g_rehearse_elapsed_ms = 0;
+    }
+    return g_steps;
+}
+
+// How long to DISPLAY a step while playing. Fast keystrokes get a readable
+// floor; a long wait is compressed so a demo never freezes -- but the step
+// still shows its TRUE duration and the timeline bar still runs on true time,
+// so nothing is misstated, only paced for the eye.
+constexpr int kRehearseTickMs = 70;
+int rehearse_dwell_ms(const service::RehearsalStep& s) {
+    constexpr int kMin = 320;
+    constexpr int kMax = 900;
+    int d = s.dur_ms;
+    if (d < kMin) {
+        d = kMin;
+    }
+    if (d > kMax) {
+        d = kMax;
+    }
+    return d;
+}
+
 // Which flagged behaviour to surface first at the moment of firing: the one
 // that most changes what "yes" means.
 int danger_rank(service::DangerFlag::Kind k) {
@@ -188,6 +239,141 @@ void draw_inspector(lv_obj_t* content, app::AssetManager& assets, const view::Th
     // No key hints here: the page's own nav bar already shows Enter/Esc/Tab.
 }
 
+// The Rehearsal: the selected payload replayed on screen, nothing attached.
+// Everything it draws comes from the pure timeline; the screen only paces it
+// (rehearse_dwell_ms) and shows where it is. The chess-clock timeline bar runs
+// on TRUE time, so a long wait visibly holds the bar even as the dwell is
+// compressed for the eye.
+void draw_rehearsal(lv_obj_t* content, app::AssetManager& assets, const view::ThemePalette& p,
+                    const std::string& name,
+                    const std::vector<service::RehearsalStep>& steps, int pos, bool playing) {
+    using namespace view;
+    const board::Type t = board::type(assets);
+    const int w = kScreenWidth - metric::kGutter * 2;
+
+    const auto right_label = [&](const char* s, const lv_font_t* font, lv_color_t col, int y) {
+        auto* l = lv_label_create(content);
+        lv_label_set_text(l, s);
+        lv_obj_set_style_text_font(l, font, 0);
+        lv_obj_set_style_text_color(l, col, 0);
+        lv_obj_align(l, LV_ALIGN_TOP_RIGHT, -metric::kGutter, y);
+        return l;
+    };
+
+    board::caption(content, "REHEARSE", t, p, metric::kGutter, 4);
+    // The reassurance IS the mode: it is safe to watch, because nothing is
+    // plugged into the host while it plays.
+    right_label("nothing attached", t.note, p.success, 5);
+    board::rule(content, metric::kGutter, 18, w, p.border);
+
+    if (steps.empty()) {
+        board::line(content, name.empty() ? "Nothing to play." : "Nothing to play here.",
+                    t.text, p.text_secondary, metric::kGutter, 30, w);
+        board::line(content, "Every action is built at runtime; the Inspector counts them.",
+                    t.note, p.text_disabled, metric::kGutter, 46, w);
+        return;
+    }
+
+    const int n = static_cast<int>(steps.size());
+    if (pos < 0) {
+        pos = 0;
+    }
+    if (pos > n - 1) {
+        pos = n - 1;
+    }
+    const service::RehearsalStep& s = steps[static_cast<std::size_t>(pos)];
+
+    // --- the current action, large ------------------------------------------
+    const char* kind = "";
+    lv_color_t kind_tone = p.brass;
+    switch (s.kind) {
+        case service::RehearsalStep::Kind::Type:   kind = "TYPES";   kind_tone = p.brass; break;
+        case service::RehearsalStep::Kind::Press:  kind = "PRESSES"; kind_tone = p.brass; break;
+        case service::RehearsalStep::Kind::Delay:  kind = "WAITS";   kind_tone = p.text_secondary; break;
+        case service::RehearsalStep::Kind::Layout: kind = "LAYOUT";  kind_tone = p.text_secondary; break;
+    }
+    board::text(content, kind, t.caps, s.resolved ? kind_tone : p.text_disabled, metric::kGutter, 26);
+    {
+        char ln[16];
+        std::snprintf(ln, sizeof(ln), "line %d", s.line);
+        right_label(ln, t.note, p.text_disabled, 26);
+    }
+
+    std::string body;
+    const lv_font_t* body_font = t.mono;
+    lv_color_t body_tone = p.text;
+    if (!s.resolved) {
+        body = (s.kind == service::RehearsalStep::Kind::Delay)  ? "a computed wait"
+             : (s.kind == service::RehearsalStep::Kind::Press)  ? "a computed key"
+                                                                : "text built at runtime";
+        body_font = t.text;
+        body_tone = p.text_disabled;
+    }
+    else {
+        switch (s.kind) {
+            case service::RehearsalStep::Kind::Type:
+                // The one field that can carry a secret: hide it under redaction,
+                // the same rule the Status addresses follow for a screenshot.
+                body = service::redaction_enabled() ? std::string("<text hidden>") : s.text;
+                break;
+            case service::RehearsalStep::Kind::Press:
+                body = s.text;
+                break;
+            case service::RehearsalStep::Kind::Layout:
+                body = "keyboard -> " + s.text;
+                body_font = t.text;
+                break;
+            case service::RehearsalStep::Kind::Delay: {
+                char d[24];
+                if (s.dur_ms >= 1000) {
+                    std::snprintf(d, sizeof(d), "%.1f s", s.dur_ms / 1000.0);
+                }
+                else {
+                    std::snprintf(d, sizeof(d), "%d ms", s.dur_ms);
+                }
+                body = d;
+                body_font = t.text;
+                break;
+            }
+        }
+    }
+    board::line(content, body.c_str(), body_font, body_tone, metric::kGutter, 40, w);
+
+    // --- the timeline bar: true-time progress through the whole payload -----
+    const int total_ms = steps.back().at_ms + steps.back().dur_ms;
+    long fill_to = static_cast<long>(s.at_ms) + s.dur_ms;
+    int fill_w = (total_ms > 0) ? static_cast<int>(static_cast<long>(w) * fill_to / total_ms)
+                                : w * (pos + 1) / n;
+    if (fill_w < 2) {
+        fill_w = 2;
+    }
+    if (fill_w > w) {
+        fill_w = w;
+    }
+    board::rule(content, metric::kGutter, 64, w, p.border, 3);       // the track
+    board::rule(content, metric::kGutter, 64, fill_w, p.brass, 3);   // played so far
+
+    // --- readouts: where we are, by step and by the clock -------------------
+    char step_read[24];
+    std::snprintf(step_read, sizeof(step_read), "step %d of %d", pos + 1, n);
+    board::text(content, step_read, t.note, p.text_secondary, metric::kGutter, 72);
+
+    char time_read[28];
+    if (total_ms >= 1000 || s.at_ms >= 1000) {
+        std::snprintf(time_read, sizeof(time_read), "%.1f / %.1f s", s.at_ms / 1000.0, total_ms / 1000.0);
+    }
+    else {
+        std::snprintf(time_read, sizeof(time_read), "%d / %d ms", s.at_ms, total_ms);
+    }
+    right_label(time_read, t.note, p.text_secondary, 72);
+
+    // --- transport: state, and the keys the page's nav bar does not carry ---
+    const char* status = playing ? "PLAYING" : (pos >= n - 1 ? "DONE" : "PAUSED");
+    const lv_color_t status_tone = playing ? p.success : (pos >= n - 1 ? p.text_secondary : p.warning);
+    board::text(content, status, t.caps, status_tone, metric::kGutter, 90);
+    right_label("Space: play   Arrows: step", t.note, p.text_disabled, 90);
+}
+
 } // namespace
 
 int payload_count() {
@@ -237,6 +423,54 @@ void payload_filter_backspace(viewmodel::BaseViewModel& view_model) {
         // one to empty it, one to dismiss it.
         close_payload_filter(view_model, false);
     }
+}
+
+void open_rehearsal(viewmodel::BaseViewModel& view_model) {
+    const int cursor = view_model.gadget_cursor();
+    const auto& steps = ensure_timeline(cursor);
+    g_rehearse_return = view_model.deploy_state();  // the list, or the Inspector
+    g_rehearse_pos = 0;
+    g_rehearse_elapsed_ms = 0;
+    g_rehearse_playing = !steps.empty();            // a readable payload auto-plays
+    view_model.set_deploy_state(6);                 // notifies -> render()
+}
+
+void close_rehearsal(viewmodel::BaseViewModel& view_model) {
+    g_rehearse_playing = false;
+    // Fall back to where it was opened from (0 the list, 5 the Inspector); never
+    // 6, so a stale return can only ever leave the operator on the list.
+    view_model.set_deploy_state(g_rehearse_return == 5 ? 5 : 0);
+}
+
+void rehearsal_toggle_play(viewmodel::BaseViewModel& view_model) {
+    if (g_steps.empty()) {
+        return;
+    }
+    const int last = static_cast<int>(g_steps.size()) - 1;
+    if (!g_rehearse_playing && g_rehearse_pos >= last) {
+        g_rehearse_pos = 0;  // paused at the end: play again from the top
+    }
+    g_rehearse_playing = !g_rehearse_playing;
+    g_rehearse_elapsed_ms = 0;
+    view_model.notify_deploy_state();
+}
+
+void rehearsal_step(viewmodel::BaseViewModel& view_model, int delta) {
+    if (g_steps.empty()) {
+        return;
+    }
+    g_rehearse_playing = false;  // taking the wheel pauses playback
+    const int last = static_cast<int>(g_steps.size()) - 1;
+    int p = g_rehearse_pos + delta;
+    if (p < 0) {
+        p = 0;
+    }
+    if (p > last) {
+        p = last;
+    }
+    g_rehearse_pos = p;
+    g_rehearse_elapsed_ms = 0;
+    view_model.notify_deploy_state();
 }
 
 void run_selected_payload(viewmodel::BaseViewModel& view_model) {
@@ -307,11 +541,46 @@ PayloadsScreen::~PayloadsScreen() {
         lv_timer_delete(link_timer_);
         link_timer_ = nullptr;
     }
+    if (rehearsal_timer_) {
+        lv_timer_delete(rehearsal_timer_);
+        rehearsal_timer_ = nullptr;
+    }
 }
 
 void PayloadsScreen::link_timer_cb(lv_timer_t* timer) {
     auto* self = static_cast<PayloadsScreen*>(lv_timer_get_user_data(timer));
     if (self && static_cast<int>(service::read_usb_link()) != self->shown_link_) {
+        self->render();
+    }
+}
+
+// Drives the Rehearsal while it plays: it is the one screen timer that advances
+// state on its own. Ticks fast; only moves to the next step once the current
+// one has shown for its (compressed) dwell, and only then redraws. Idle unless
+// the page is rehearsing and playing, so it costs a branch the rest of the time.
+void PayloadsScreen::rehearsal_timer_cb(lv_timer_t* timer) {
+    auto* self = static_cast<PayloadsScreen*>(lv_timer_get_user_data(timer));
+    if (!self || self->view_model().deploy_state() != 6 || !g_rehearse_playing) {
+        return;
+    }
+    const int last = static_cast<int>(g_steps.size()) - 1;
+    if (last < 0) {
+        g_rehearse_playing = false;
+        return;
+    }
+    if (g_rehearse_pos >= last) {
+        g_rehearse_playing = false;  // reached the end: stop, do not loop
+        self->render();              // redraw once to show DONE
+        return;
+    }
+    g_rehearse_elapsed_ms += kRehearseTickMs;
+    if (g_rehearse_elapsed_ms >= rehearse_dwell_ms(g_steps[static_cast<std::size_t>(g_rehearse_pos)])) {
+        g_rehearse_elapsed_ms = 0;
+        ++g_rehearse_pos;
+        if (g_rehearse_pos >= last) {
+            g_rehearse_pos = last;
+            g_rehearse_playing = false;
+        }
         self->render();
     }
 }
@@ -342,6 +611,12 @@ void PayloadsScreen::build_content(lv_obj_t* content) {
         g_loaded = true;
     }
     g_summary_ready = false;  // re-read the selected payload on the next Inspect
+    // A fresh visit never lands mid-rehearsal: the timeline re-reads on demand
+    // and playback starts stopped at the top.
+    g_steps_ready = false;
+    g_rehearse_playing = false;
+    g_rehearse_pos = 0;
+    g_rehearse_elapsed_ms = 0;
     // The filter is a fresh start on each visit; the view always reflects the
     // list just fetched (or the one carried over).
     g_filter.clear();
@@ -356,6 +631,7 @@ void PayloadsScreen::build_content(lv_obj_t* content) {
 
     render();
     link_timer_ = lv_timer_create(link_timer_cb, service::kUsbLinkPollMs, this);
+    rehearsal_timer_ = lv_timer_create(rehearsal_timer_cb, kRehearseTickMs, this);
 }
 
 void PayloadsScreen::render() {
@@ -425,6 +701,18 @@ void PayloadsScreen::render() {
         const std::string nm =
             idx >= 0 ? g_payloads[static_cast<std::size_t>(idx)] : std::string();
         draw_inspector(content_, assets(), p, nm, ensure_summary(c));
+        return;
+    }
+
+    // Rehearsal (deploy_state 6): the selected payload replayed on screen, one
+    // action at a time, with nothing attached. The timeline is cached by name
+    // (ensure_timeline), so a redraw mid-playback does not re-read the device.
+    if (state == 6) {
+        const int idx = payload_index_at(cursor);
+        const std::string nm =
+            idx >= 0 ? g_payloads[static_cast<std::size_t>(idx)] : std::string();
+        const std::vector<service::RehearsalStep>& steps = ensure_timeline(cursor);
+        draw_rehearsal(content_, assets(), p, nm, steps, g_rehearse_pos, g_rehearse_playing);
         return;
     }
 

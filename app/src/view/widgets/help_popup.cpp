@@ -55,7 +55,7 @@ constexpr std::array<HelpRow, 5> kCableRows = {{
 constexpr std::array<HelpRow, 6> kPayloadsRows = {{
     {"UP / DOWN", "Move the cursor"},
     {"/", "Filter by name"},
-    {"I", "Inspect what it does"},
+    {"I", "Inspect; R rehearses"},
     {"ENTER", "Run it (asks first)"},
     {"S", "Stop everything"},
     {"Y / N", "Answer the question"},

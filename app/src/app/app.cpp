@@ -340,6 +340,42 @@ private:
             return true;
         }
 
+        // The Rehearsal owns the keyboard while it plays (deploy_state 6): Space
+        // plays or pauses, the arrows scrub a step at a time, Enter leaves the
+        // replay for the Run confirm, Esc goes back. Placed before Tab and the
+        // page blocks, like the filter, so none of them fire mid-replay; Tab and
+        // Stop still work, because leaving or stopping should never be trapped.
+        if (view_model_.current_page() == model::AppPage::Payloads &&
+            view_model_.deploy_state() == 6 && !long_pressed) {
+            switch (key) {
+                case ' ':
+                    screen::rehearsal_toggle_play(view_model_);
+                    break;
+                case LV_KEY_LEFT:
+                    screen::rehearsal_step(view_model_, -1);
+                    break;
+                case LV_KEY_RIGHT:
+                    screen::rehearsal_step(view_model_, 1);
+                    break;
+                case LV_KEY_ENTER:
+                    view_model_.set_deploy_state(1);  // watched it; arm the Run confirm
+                    break;
+                case LV_KEY_ESC:
+                    screen::close_rehearsal(view_model_);
+                    break;
+                case 's':
+                case 'S':
+                    screen::cancel_all_payloads(view_model_);
+                    break;
+                case '\t':
+                    view_model_.toggle_page();
+                    break;
+                default:
+                    break;  // every other key is inert while rehearsing
+            }
+            return true;
+        }
+
         // Tab walks to the next page from anywhere: Status -> Cable ->
         // Payloads -> Loadouts -> Jobs -> System -> back to Status. On a device
         // with no pointer this is the single key that makes every page
@@ -549,6 +585,16 @@ private:
                     }
                     else if (view_model_.deploy_state() == 5) {
                         view_model_.set_deploy_state(0);
+                    }
+                    return true;
+                case 'r':
+                case 'R':
+                    // Rehearse: play the selected payload on screen, nothing
+                    // attached. From the list or the Inspector (its natural next
+                    // step), never over a confirm or a run.
+                    if (rows > 0 && (view_model_.deploy_state() == 0 ||
+                                     view_model_.deploy_state() == 5)) {
+                        screen::open_rehearsal(view_model_);
                     }
                     return true;
                 default:

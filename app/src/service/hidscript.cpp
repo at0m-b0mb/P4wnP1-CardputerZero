@@ -6,6 +6,7 @@
 
 #include "hidscript.h"
 
+#include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <string>
@@ -480,6 +481,184 @@ PayloadSummary summarize(const std::string& source) {
     s.unresolved_lines =
         unresolved > kMaxKeystrokes ? kMaxKeystrokes : static_cast<int>(unresolved);
     return s;
+}
+
+const char* rehearsal_kind_name(RehearsalStep::Kind kind) {
+    switch (kind) {
+        case RehearsalStep::Kind::Type:   return "type";
+        case RehearsalStep::Kind::Press:  return "press";
+        case RehearsalStep::Kind::Delay:  return "delay";
+        case RehearsalStep::Kind::Layout: return "layout";
+    }
+    return "step";
+}
+
+std::vector<RehearsalStep> rehearse(const std::string& source) {
+    std::vector<RehearsalStep> out;
+    if (trim(source).empty()) {
+        return out;
+    }
+
+    // Bounded like summarize()'s totals: a pathological file cannot grow the
+    // timeline without limit. 4096 played actions is far past any real payload.
+    constexpr std::size_t kMaxSteps = 4096;
+
+    // typingSpeed() sets the per-character cost for the type() calls that FOLLOW
+    // it, so it is applied in source order rather than up front.
+    int per_char_ms = kDefaultPerCharMs;
+    long at = 0;  // cumulative timeline position, clamped into each step
+
+    // One recognised call on a line, with where it sits, so a line that does
+    // several things plays them left to right (type then press, not all the
+    // types then all the presses, which is what summarize()'s per-kind loops
+    // would give -- fine for a total, wrong for a replay).
+    enum Verb { VLayout, VSpeed, VType, VPress, VDelay };
+    struct Call {
+        std::size_t pos;
+        Verb verb;
+    };
+
+    bool in_block = false;
+    int line_no = 0;
+
+    std::size_t start = 0;
+    while (start <= source.size() && out.size() < kMaxSteps) {
+        std::size_t end = source.find('\n', start);
+        if (end == std::string::npos) {
+            end = source.size();
+        }
+        std::string line = source.substr(start, end - start);
+        if (!line.empty() && line.back() == '\r') {
+            line.pop_back();
+        }
+        start = end + 1;
+        ++line_no;
+
+        // Comments carry no played keystrokes; the Inspector is where @tags and
+        // the honest unknowns are surfaced, so here they are simply skipped.
+        const std::string trimmed = trim(line);
+        if (in_block) {
+            if (line.find("*/") != std::string::npos) {
+                in_block = false;
+            }
+            continue;
+        }
+        if (trimmed.rfind("//", 0) == 0) {
+            continue;
+        }
+        if (trimmed.rfind("/*", 0) == 0) {
+            if (trimmed.find("*/", 2) == std::string::npos) {
+                in_block = true;
+            }
+            continue;
+        }
+        if (trimmed.empty()) {
+            continue;
+        }
+
+        const std::string low = to_lower(line);
+        std::vector<Call> calls;
+        const auto gather = [&](const char* name, Verb verb) {
+            for (std::size_t at_call : find_calls(low, name)) {
+                calls.push_back({at_call, verb});
+            }
+        };
+        gather("layout", VLayout);
+        gather("typingspeed", VSpeed);
+        gather("type", VType);
+        gather("press", VPress);
+        gather("delay", VDelay);
+        std::sort(calls.begin(), calls.end(),
+                  [](const Call& a, const Call& b) { return a.pos < b.pos; });
+
+        for (const Call& c : calls) {
+            if (out.size() >= kMaxSteps) {
+                break;
+            }
+            switch (c.verb) {
+                case VSpeed: {
+                    const Number num = read_number(line, c.pos);
+                    if (num.found) {
+                        long v = num.value;
+                        if (v < 0) {
+                            v = 0;
+                        }
+                        if (v > 1000) {
+                            v = 1000;
+                        }
+                        per_char_ms = static_cast<int>(v);
+                    }
+                    break;  // a setting, not a played keystroke
+                }
+                case VLayout: {
+                    const Literal lit = read_literal(line, c.pos);
+                    if (lit.found && !lit.body.empty()) {
+                        RehearsalStep s;
+                        s.kind = RehearsalStep::Kind::Layout;
+                        s.text = to_lower(trim(lit.body));
+                        s.at_ms = clamp_runtime(at);
+                        s.line = line_no;
+                        out.push_back(s);
+                    }
+                    break;
+                }
+                case VType: {
+                    const Literal lit = read_literal(line, c.pos);
+                    RehearsalStep s;
+                    s.kind = RehearsalStep::Kind::Type;
+                    s.at_ms = clamp_runtime(at);
+                    s.line = line_no;
+                    if (lit.found) {
+                        s.text = lit.body;
+                        s.dur_ms = count_typed_chars(lit.body) * per_char_ms;
+                    }
+                    else {
+                        s.resolved = false;  // type(variable): cannot be read
+                    }
+                    at += s.dur_ms;
+                    out.push_back(s);
+                    break;
+                }
+                case VPress: {
+                    const Literal lit = read_literal(line, c.pos);
+                    RehearsalStep s;
+                    s.kind = RehearsalStep::Kind::Press;
+                    s.at_ms = clamp_runtime(at);
+                    s.dur_ms = kPressMs;
+                    s.line = line_no;
+                    if (lit.found) {
+                        s.text = trim(lit.body);
+                    }
+                    else {
+                        s.resolved = false;  // press(variable)
+                    }
+                    at += kPressMs;
+                    out.push_back(s);
+                    break;
+                }
+                case VDelay: {
+                    const Number num = read_number(line, c.pos);
+                    RehearsalStep s;
+                    s.kind = RehearsalStep::Kind::Delay;
+                    s.at_ms = clamp_runtime(at);
+                    s.line = line_no;
+                    if (num.found) {
+                        s.dur_ms = clamp_runtime(num.value);
+                        at += num.value;
+                    }
+                    else {
+                        s.resolved = false;  // delay(computed)
+                    }
+                    out.push_back(s);
+                    break;
+                }
+            }
+            if (at > kMaxRuntimeMs) {
+                at = kMaxRuntimeMs;
+            }
+        }
+    }
+    return out;
 }
 
 } // namespace service

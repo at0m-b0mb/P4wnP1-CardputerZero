@@ -62,13 +62,14 @@ int main() {
     const struct { uint16_t code; char letter; } letters[] = {
         {ev::kQ, 'q'}, {ev::kY, 'y'}, {ev::kN, 'n'}, {ev::kS, 's'},
         {ev::kL, 'l'}, {ev::kE, 'e'}, {ev::kB, 'b'}, {ev::kD, 'd'},
-        {ev::kI, 'i'},
+        {ev::kI, 'i'}, {ev::kR, 'r'},
     };
     for (const auto& l : letters) {
         expect(translate(l.code) == static_cast<uint32_t>(l.letter),
                "a letter the panel handles is passed through by the keyboard map");
     }
     expect(translate(ev::kI) == 'i', "I reaches the payload inspector on the device");
+    expect(translate(ev::kR) == 'r', "R reaches the payload rehearsal on the device");
     expect(translate(ev::kSlash) == '/', "/ opens the payload filter on the device");
 
     // Remote-control names (web console Panel page).

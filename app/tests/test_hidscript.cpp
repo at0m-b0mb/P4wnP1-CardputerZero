@@ -199,6 +199,65 @@ int main() {
         check(std::string(name) == "download-and-run", "a danger kind has a short label for the screen");
     }
 
+    std::printf("\n  the rehearsal timeline (ordered playback, honest unknowns)\n");
+    {
+        using RK = RehearsalStep::Kind;
+
+        check(rehearse("").empty(), "an empty source has no timeline");
+        check(rehearse("// just a comment\n").empty(), "a comment-only source has no timeline");
+
+        // A small payload, start to finish, in source order.
+        {
+            const auto t = rehearse(
+                "layout(\"us\")\n"
+                "press(\"GUI r\")\n"
+                "delay(500)\n"
+                "type(\"notepad\")\n");
+            check(t.size() == 4, "four calls, four played steps");
+            check(t.size() == 4 && t[0].kind == RK::Layout && t[1].kind == RK::Press &&
+                      t[2].kind == RK::Delay && t[3].kind == RK::Type,
+                  "the steps keep source order");
+            check(!t.empty() && t[0].text == "us", "layout carries its value, lowercased");
+            check(t.size() >= 2 && t[1].text == "GUI r", "press carries its chord");
+            check(t.size() >= 4 && t[3].text == "notepad", "type carries its literal");
+        }
+
+        // Several calls on ONE line play left to right -- not all the types then
+        // all the presses, which is what summarize()'s per-kind loops would give.
+        {
+            const auto t = rehearse("type(\"a\"); press(\"ENTER\"); type(\"b\")\n");
+            check(t.size() == 3 && t[0].kind == RK::Type && t[1].kind == RK::Press &&
+                      t[2].kind == RK::Type,
+                  "a line's calls play in the order written");
+            check(t.size() == 3 && t[0].text == "a" && t[2].text == "b",
+                  "...each carrying its own text");
+        }
+
+        // typingSpeed sets the cost of the type that follows; at_ms accumulates.
+        {
+            const auto t = rehearse("typingSpeed(20)\ntype(\"abc\")\ndelay(100)\n");
+            check(t.size() == 2, "typingSpeed is a setting, not a played step");
+            check(!t.empty() && t[0].kind == RK::Type && t[0].dur_ms == 60,
+                  "a 3-char type at 20 ms/char lasts 60 ms");
+            check(t.size() == 2 && t[1].kind == RK::Delay && t[1].at_ms == 60,
+                  "the delay starts once the typing is done");
+            check(t.size() == 2 && t[1].dur_ms == 100, "a delay's duration is its argument");
+        }
+
+        // A value built at runtime is a step marked unresolved, never a guess.
+        {
+            const auto t = rehearse("type(cmd)\ndelay(wait)\n");
+            check(t.size() == 2, "a dynamic type and delay are still steps");
+            check(!t.empty() && t[0].kind == RK::Type && !t[0].resolved && t[0].dur_ms == 0,
+                  "type(variable) is unresolved and has no duration");
+            check(t.size() == 2 && !t[1].resolved, "delay(expr) is unresolved");
+        }
+
+        check(std::string(rehearsal_kind_name(RK::Type)) == "type" &&
+                  std::string(rehearsal_kind_name(RK::Delay)) == "delay",
+              "a step kind has a short label for the screen");
+    }
+
     std::printf("\n  a payload cannot make the reader do unbounded work\n");
     {
         std::string many;
@@ -207,6 +266,12 @@ int main() {
         }
         const PayloadSummary s = summarize(many);
         check(s.dangers.size() == 64, "the danger list is capped");
+
+        std::string flood;
+        for (int i = 0; i < 5000; ++i) {
+            flood += "type(\"x\")\n";
+        }
+        check(rehearse(flood).size() == 4096, "the rehearsal timeline is capped");
     }
 
     std::printf("\n%s\n", failures == 0 ? "ALL HIDSCRIPT CHECKS PASS" : "HIDSCRIPT FAILURES PRESENT");

@@ -69,4 +69,35 @@ PayloadSummary summarize(const std::string& source);
 // A short label for a danger kind, for the screen and for tests.
 const char* danger_kind_name(DangerFlag::Kind kind);
 
+// One played action on the Rehearsal timeline: a payload replayed on screen,
+// keystroke by keystroke, with nothing attached. summarize() aggregates the
+// same calls into totals; this keeps them as an ORDERED list, in the order they
+// appear in the source (left to right within a line), so the screen can step
+// through them. Durations are the same best-effort estimates summarize() uses
+// (true-time, not a promise); the screen decides how fast to actually play.
+struct RehearsalStep {
+    enum class Kind {
+        Type,    // types a string literal      -- text is the literal body
+        Press,   // presses a key chord          -- text is the chord, e.g. "GUI r"
+        Delay,   // waits                         -- dur_ms is the wait
+        Layout,  // sets the keyboard layout      -- text is e.g. "us"
+    };
+    Kind kind;
+    std::string text;       // see Kind; empty for Delay and for an unresolved step
+    bool resolved = true;   // false: type(variable) / delay(expr) -- an honest unknown
+    int at_ms = 0;          // cumulative start time on the timeline (estimate)
+    int dur_ms = 0;         // this step's own duration (estimate; 0 when unresolved)
+    int line = 0;           // 1-based source line
+};
+
+// Walk a payload's HIDScript source into an ordered timeline. Pure and bounded
+// (the step count is capped, like summarize()'s totals), reusing the same
+// best-effort reader: a value built at runtime -- type(buildCmd()) -- becomes a
+// step with resolved == false rather than a guess. A comment-only or blank
+// source yields no steps.
+std::vector<RehearsalStep> rehearse(const std::string& source);
+
+// A short label for a step kind, for the screen and for tests.
+const char* rehearsal_kind_name(RehearsalStep::Kind kind);
+
 } // namespace service
