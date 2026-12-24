@@ -171,6 +171,13 @@ void StatusScreen::build_content(lv_obj_t* content) {
     if (!service::skip_entry_fetch(g_loaded)) {
         poll();
         g_loaded = true;
+    } else if (g_ever_reached) {
+        // The page timer was deleted when we left; time passed on other
+        // pages. Without this, assess() sees the gap as "stale" and the
+        // headline flashes "Not refreshing" until the first timer poll.
+        // The engine was live when we left; trust that until the timer
+        // can check (one poll interval, at most).
+        g_last_ok_ms = now_ms();
     }
     poll_timer_ = lv_timer_create(poll_timer_cb, service::next_poll_ms(g_misses, kStatusPollMs), this);
     link_timer_ = lv_timer_create(link_timer_cb, service::kUsbLinkPollMs, this);

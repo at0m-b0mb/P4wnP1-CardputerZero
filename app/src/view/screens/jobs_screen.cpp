@@ -307,6 +307,8 @@ void JobsScreen::build_content(lv_obj_t* content) {
     if (!service::skip_entry_fetch(g_loaded)) {
         poll();
         g_loaded = true;
+    } else if (g_ever_reached) {
+        g_last_ok_ms = now_ms();
     }
     poll_timer_ = lv_timer_create(poll_timer_cb, service::next_poll_ms(g_misses, kJobsPollMs), this);
 }

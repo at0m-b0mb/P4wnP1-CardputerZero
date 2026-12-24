@@ -46,11 +46,14 @@ constexpr std::array<ShortcutSpec, 4> kCableShortcuts = {{
 }};
 
 // "Run" is named, not implied: it types into whatever is plugged in.
-constexpr std::array<ShortcutSpec, 4> kPayloadShortcuts = {{
-    {"Esc", "Back"},
+// I, R, / surface the Payload Studio features; S stays in the help popup.
+constexpr std::array<ShortcutSpec, 6> kPayloadShortcuts = {{
+    {"Esc", ""},
+    {"I", "Inspect"},
+    {"R", "Rehearse"},
+    {"/", "Filter"},
     {"Enter", "Run"},
-    {"S", "Stop all"},
-    {"Tab", "Next"},
+    {"Tab", ""},
 }};
 
 // "Apply" rather than "Deploy": a loadout changes USB *and* networking at

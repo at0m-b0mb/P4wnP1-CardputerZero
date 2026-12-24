@@ -286,7 +286,7 @@ void draw_rehearsal(lv_obj_t* content, app::AssetManager& assets, const view::Th
     board::caption(content, "REHEARSE", t, p, metric::kGutter, 4);
     // The reassurance IS the mode: it is safe to watch, because nothing is
     // plugged into the host while it plays.
-    right_label("nothing attached", t.note, p.success, 5);
+    right_label("safe to watch", t.note, p.success, 5);
     board::rule(content, metric::kGutter, 18, w, p.border);
 
     if (steps.empty()) {
